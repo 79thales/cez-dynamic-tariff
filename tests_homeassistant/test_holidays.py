@@ -50,7 +50,13 @@ class HolidayCalendarTests(unittest.TestCase):
 
 async def test_coordinator_uses_real_czech_holidays(hass: HomeAssistant) -> None:
     """Real calendar dates select the same tariff, price and next-day map."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+    try:
+        from pytest_homeassistant.common import MockConfigEntry
+    except ModuleNotFoundError as error:
+        if error.name != "pytest_homeassistant":
+            raise
+        from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.cez_dynamic_tariff.const import DOMAIN
     from custom_components.cez_dynamic_tariff.coordinator import (

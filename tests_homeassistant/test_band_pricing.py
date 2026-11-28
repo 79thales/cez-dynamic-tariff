@@ -7,10 +7,20 @@ from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
 
 from custom_components.cez_dynamic_tariff.band_pricing import record_change
 from custom_components.cez_dynamic_tariff.const import DOMAIN

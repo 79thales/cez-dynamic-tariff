@@ -9,7 +9,14 @@ import pytest
 from aiohttp.resolver import ThreadedResolver
 from homeassistant.components.file_upload import FileUploadData
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cez_dynamic_tariff.const import DOMAIN
 from custom_components.cez_dynamic_tariff.price_list import (

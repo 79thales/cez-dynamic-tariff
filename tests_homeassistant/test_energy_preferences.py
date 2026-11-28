@@ -4,7 +4,14 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from homeassistant.components.energy.data import async_get_manager
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cez_dynamic_tariff.const import DOMAIN
 from custom_components.cez_dynamic_tariff.energy_preferences import (

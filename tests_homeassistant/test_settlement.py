@@ -8,7 +8,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.core import State
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cez_dynamic_tariff.band_pricing import BandPricing
 from custom_components.cez_dynamic_tariff.billing import ElectricityBilling

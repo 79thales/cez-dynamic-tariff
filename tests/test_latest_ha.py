@@ -49,7 +49,7 @@ class LatestHomeAssistantTests(unittest.TestCase):
     def test_skips_newest_plugin_when_it_targets_beta_ha(self) -> None:
         fetch = self._fetch()
         self.assertEqual(resolver.resolve_latest_environment(fetch), {
-            "homeassistant": "2026.9.4", "test_plugin": "0.13.367", "python": "3.14",
+            "homeassistant": "2026.9.4", "test_plugin": "0.13.367", "test_plugin_package": "pytest-homeassistant-custom-component", "python": "3.14",
         })
         self.assertEqual(fetch.call_count, 4)
 
