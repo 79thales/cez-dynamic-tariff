@@ -107,7 +107,7 @@ class QualityWorkflowTests(unittest.TestCase):
         for version in ('"2025.1.4"', '"0.13.205"', '"2026.8.3"', '"0.13.357"'):
             self.assertIn(version, supported)
         self.assertNotIn("needs.latest-home-assistant", supported)
-        for field in ("homeassistant", "test_plugin", "python"):
+        for field in ("homeassistant", "test_plugin", "test_plugin_package", "python"):
             self.assertIn(
                 f"fromJSON(needs.latest-home-assistant.outputs.environment).{field}",
                 latest,
