@@ -8,6 +8,7 @@ from bisect import bisect_right
 from calendar import monthrange
 from datetime import UTC, date, datetime, time, timedelta
 
+import holidays
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.recorder.statistics import (
     get_metadata,
@@ -15,10 +16,19 @@ from homeassistant.components.recorder.statistics import (
 )
 
 from .accounting import CostLedger
+from .accounting_archive import fingerprint
 from .accounting_documents import estimate_gaps, selected_ratio
 from .accounting_recovery import AccountingRecovery
 from .const import DOMAIN
 from .edc_source import income_statistic_id
+from .historical_hdo import (
+    HDO_LOOKBACK,
+    bounds,
+    holes,
+    index_schedules,
+    infer_schedule,
+    reconcile,
+)
 from .pricing import (
     HdoInterval,
     PriceProfile,
@@ -162,7 +172,7 @@ class SettlementHistory(AccountingRecovery):
                 history.update(
                     get_significant_states(
                         self.hass,
-                        start if scan_end else max(start, now - timedelta(days=14)),
+                        (start if scan_end else max(start, now - timedelta(days=14))) - HDO_LOOKBACK,
                         scan_end or now,
                         entity_ids=[schedule_id],
                         significant_changes_only=False,
@@ -242,6 +252,42 @@ class SettlementHistory(AccountingRecovery):
         # Each day gets the newest public schedule which actually covers it.
         return sorted({s[0].timestamp(): s for s in schedules}.values(), key=lambda item: item[0], reverse=True)
 
+    def _historical_day(self, day, schedules, now, cache):
+        # Indexujeme původní rozvrhy jednou za dávku. Cena a výsledek
+        # odvození se sdílí po místních dnech mezi všemi hodinami.
+        if "hdo_days" not in cache:
+            cache["hdo_days"] = index_schedules(schedules, now.tzinfo)
+            cache["hdo_holidays"] = holidays.country_holidays("CZ")
+            owners = self.archive.data["schedules"]
+            cache["hdo_other_days"] = {
+                datetime.fromtimestamp(row["start"], now.tzinfo).date()
+                for owner, revisions in owners.items()
+                if owner != getattr(self, "_hdo_identity", None)
+                for rows in revisions.values()
+                for row in rows
+            }
+        days = cache["hdo_days"]
+        known, conflict = reconcile(days.get(day, ()))
+        left, right = bounds(day, now.tzinfo)
+        inferred = []
+        report = None
+        if day < now.date() and holes(known, left, right):
+            inferred, report = infer_schedule(
+                day, now.tzinfo, days, known, cache["hdo_holidays"].__contains__,
+                source_ok=bool(getattr(self, "_hdo_identity", None))
+                and "hdo_schedule_conflict" not in self._reasons
+                and "hdo_source_missing" not in getattr(self, "_source_warnings", ())
+                and "hdo_source_disabled" not in getattr(self, "_source_warnings", ()),
+                target_conflict=conflict,
+                other_days=cache["hdo_other_days"],
+            )
+        # Otisk celé ověřené části zahrnuje i rozšíření téže revize
+        # po půlnoci. Platná cena se běžně přečte bez minutového přepočtu.
+        signature = fingerprint([
+            (row.start.timestamp(), row.end.timestamp(), row.tariff) for row in known
+        ]) if known else None
+        return known, inferred, report, signature
+
     def _hour_cost(self, row, monetary, schedules, now, timeline_cache):
         """Cena jedné uzavřené hodiny: finance → historická cena → archiv.
 
@@ -278,29 +324,53 @@ class SettlementHistory(AccountingRecovery):
         old_row = self.archive.data["costs"].get(revision, {}).get(str(int(stamp)), {})
         if old is not None and old_row.get("source") == "monetary_statistic":
             return old, 0.0
-        schedule_key = ("hdo_revision", when.date())
-        if schedule_key not in timeline_cache:
-            midnight = datetime.combine(when.date(), time.min, tzinfo=now.tzinfo).timestamp()
-            timeline_cache[schedule_key] = next((s.timestamp() for s, rows in schedules if any(r.start.timestamp() <= midnight < r.end.timestamp() for r in rows)), None)
-        updated = timeline_cache[schedule_key]
-        if old is not None and (old_row.get("hdo_updated") == updated or updated is None):
-            return old, 0.0
         if when.date() not in timeline_cache:
-            timeline_cache[when.date()] = self._timeline(when.date(), schedules, now)
-        variable, seconds = 0.0, 0.0
+            timeline_cache[when.date()] = self._historical_day(
+                when.date(), schedules, now, timeline_cache
+            )
+        known, inferred, report, signature = timeline_cache[when.date()]
+        if old is not None and signature and old_row.get("hdo_signature") == signature:
+            return old, 0.0
+        price_key = ("hdo_prices", when.date())
+        if price_key not in timeline_cache:
+            exact = self._timeline(when.date(), schedules, now, intervals=known)
+            estimate = self._timeline(when.date(), schedules, now, intervals=inferred) if inferred else []
+            if inferred and not estimate:
+                report = {**report, "reason": "target_pricing_unavailable"}
+            timeline_cache[price_key] = exact, estimate, report
+        exact, estimate, report = timeline_cache[price_key]
         left = when.astimezone(UTC)
         right = left + timedelta(hours=1)
-        for price in timeline_cache[when.date()]:
-            overlap = max(0, (min(right, price["end"]) - max(left, price["start"])).total_seconds())
-            if price["price_kwh"] is not None:
-                variable += energy * overlap / 3600 * price["price_kwh"]
-                seconds += overlap
+
+        def price_hour(timeline):
+            # Recorder poskytuje kWh za skutečnou hodinu. Při dělení
+            # používáme stávající poměr překrytých sekund k 3600.
+            cost, seconds = 0.0, 0.0
+            for price in timeline:
+                overlap = max(0, (min(right, price["end"]) - max(left, price["start"])).total_seconds())
+                if price["price_kwh"] is not None:
+                    cost += energy * overlap / 3600 * price["price_kwh"]
+                    seconds += overlap
+            return cost, seconds
+
+        variable, seconds = price_hour(exact)
         if seconds >= 3600 or energy == 0:
             if revision:
                 self.archive.save_cost(revision, stamp, energy, variable, "historical_hdo")
-                self.archive.data["costs"][revision][str(int(stamp))]["hdo_updated"] = updated
+                self.archive.data["costs"][revision][str(int(stamp))]["hdo_signature"] = signature
             return variable, 0.0
-        return (old, 0.0) if old is not None else (variable, energy * (1 - seconds / 3600))
+        if old is not None:
+            return old, 0.0
+        # Odhad zůstává mimo archiv potvrzených cen. Po restartu se
+        # obnoví ze stejných původních rozvrhů a ustoupí nové skutečnosti.
+        if report is not None:
+            estimated_cost, estimated_seconds = price_hour(estimate)
+            estimated_kwh = energy * estimated_seconds / 3600
+            timeline_cache.setdefault("hdo_estimates", {})[stamp] = (
+                report, estimated_cost, estimated_kwh
+            )
+            seconds += estimated_seconds
+        return variable, energy * max(0, 1 - seconds / 3600)
 
     def _profile_at(self, day):
         # Nové revize se zpětně vybírají podle času. Stálá platba za den
@@ -334,18 +404,19 @@ class SettlementHistory(AccountingRecovery):
                 return PriceProfile({**self.billing.values, **row["rates"]})
         return None
 
-    def _timeline(self, day, schedules, now):
+    def _timeline(self, day, schedules, now, *, intervals=None):
         left = datetime.combine(day, time.min, tzinfo=now.tzinfo)
         right = left + timedelta(days=1)
         profile = self._profile_at(day)
-        intervals = next(
-            (
-                rows
-                for _, rows in schedules
-                if any(r.start <= left.astimezone(UTC) < r.end for r in rows)
-            ),
-            [],
-        )
+        if intervals is None:
+            intervals = next(
+                (
+                    rows
+                    for _, rows in schedules
+                    if any(r.start <= left.astimezone(UTC) < r.end for r in rows)
+                ),
+                [],
+            )
         dynamic_start = self.values["dynamic_start"]
         mode_known = (
             not self.billing.values["dynamic_pricing"]
@@ -674,6 +745,8 @@ class SettlementHistory(AccountingRecovery):
         timeline_cache = {}
         monthly = {}
         daily = {}
+        hdo_reports = {}
+        hdo_cost = hdo_kwh = 0.0
         for row in energy_rows:
             when = datetime.fromtimestamp(row["start"], now.tzinfo)
             energy = row.get("change")
@@ -691,6 +764,14 @@ class SettlementHistory(AccountingRecovery):
                 reused_hours += 1
             else:
                 variable, bin_unpriced = self._hour_cost(row, None, schedules, now, timeline_cache)
+                estimate = timeline_cache.get("hdo_estimates", {}).get(row["start"])
+                if estimate is not None:
+                    report, amount, kwh = estimate
+                    item = hdo_reports.setdefault(report["date"], {**report, "cost": 0.0, "kwh": 0.0})
+                    item["cost"] += amount
+                    item["kwh"] += kwh
+                    hdo_cost += amount
+                    hdo_kwh += kwh
                 unknown_kwh += bin_unpriced
                 if bin_unpriced > 1e-6:
                     unpriced_intervals.append({
@@ -743,6 +824,7 @@ class SettlementHistory(AccountingRecovery):
         period_complete = (
             coverage >= 1
             and unknown_kwh < 1e-6
+            and hdo_kwh < 1e-6
             and missing_fee_days == 0
             and (today_complete or not current_day_in_period)
         )
@@ -845,6 +927,8 @@ class SettlementHistory(AccountingRecovery):
             None,
         )
         if settled:
+            hdo_cost = hdo_kwh = 0.0
+            hdo_reports.clear()
             actual_energy = settled["energy_kwh"]
             actual_cost = settled["cost"] - (
                 0 if include_fixed else settled.get("fixed_cost", 0)
@@ -947,9 +1031,12 @@ class SettlementHistory(AccountingRecovery):
             except (KeyError, TypeError, ValueError):
                 blockers.append("estimate_bill_invalid")
         if not period_complete and missing_cost_energy <= 1e-6:
-            blockers.append("accounting_incomplete")
+            if hdo_kwh > 1e-6 and not blockers:
+                estimated_cost = 0.0
+            else:
+                blockers.append("accounting_incomplete")
         approximate = not period_complete and estimated_cost is not None and not blockers
-        forecast_base = actual_cost + (estimated_cost or 0)
+        forecast_base = actual_cost + hdo_cost + (estimated_cost or 0)
         projection = (
             forecast_base + remaining * mean_price
             if (period_complete or approximate) and remaining is not None and mean_price is not None
@@ -1158,11 +1245,15 @@ class SettlementHistory(AccountingRecovery):
                 "shared_income_forecast_method": "known_revenue_only_no_future_income_assumed",
                 "missing_advance_months": missing_advances,
                 "missing_profile_months": missing_months,
+                # Pro zveřejnění odhadu není nutná úplná prognóza.
+                "historical_hdo_estimate_cost": hdo_cost,
+                "historical_hdo_estimate_kwh": hdo_kwh,
+                "historical_hdo_estimates": list(hdo_reports.values()),
                 "forecast_approximate": approximate,
-                "estimated_history_cost": estimated_cost if approximate else None,
-                "estimated_history_kwh": missing_cost_energy if approximate else 0,
-                "estimate_method": "bill_nt_vt_ratio_with_valid_prices_and_local_dynamic_bands" if approximate else None,
-                "estimate_bill_period": (ratio_bill["start"] + "/" + ratio_bill["end"]) if approximate else None,
+                "estimated_history_cost": hdo_cost + estimated_cost if approximate else None,
+                "estimated_history_kwh": hdo_kwh + missing_cost_energy if approximate else 0,
+                "estimate_method": "bill_nt_vt_ratio_with_valid_prices_and_local_dynamic_bands" if approximate and ratio_bill else "historical_hdo_14_days" if approximate else None,
+                "estimate_bill_period": (ratio_bill["start"] + "/" + ratio_bill["end"]) if approximate and ratio_bill else None,
                 "estimate_nt_ratio": ratio if approximate else None,
                 "forecast_blockers": sorted(set(blockers)) if projection is None else [],
                 "unpriced_intervals": [

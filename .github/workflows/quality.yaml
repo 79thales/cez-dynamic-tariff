@@ -75,6 +75,11 @@ jobs:
             test_plugin_package: pytest-homeassistant-custom-component
             python: "3.12"
             holidays: "holidays==0.106"
+          - homeassistant: "2026.11.3"
+            test_plugin: "2026.11.3"
+            test_plugin_package: pytest-homeassistant
+            python: "3.14"
+            holidays: "holidays==0.106"
           - homeassistant: "2026.8.3"
             test_plugin: "0.13.357"
             test_plugin_package: pytest-homeassistant-custom-component

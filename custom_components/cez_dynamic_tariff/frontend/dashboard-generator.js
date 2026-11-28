@@ -182,6 +182,7 @@ function cezUpdateAccountingDocuments(view, generated) {
       }
       const old = card.content.indexOf(marker);
       if (old >= 0) card.content = card.content.slice(0, old).trimEnd();
+      // Blok ze šablony zahrnuje i samostatnou část odhadu HDO.
       if (status) card.content = card.content.trimEnd() + "\n\n" + status;
       card.content = card.content.replaceAll("Chybí historická cena pro", "Chybí přesné historické ocenění pro");
     }
