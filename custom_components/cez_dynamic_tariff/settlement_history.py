@@ -16,6 +16,7 @@ from homeassistant.components.recorder.statistics import (
 )
 
 from .accounting import CostLedger
+from .accounting_archive import fingerprint
 from .accounting_documents import estimate_gaps, selected_ratio
 from .accounting_recovery import AccountingRecovery
 from .const import DOMAIN
@@ -251,7 +252,7 @@ class SettlementHistory(AccountingRecovery):
         # Each day gets the newest public schedule which actually covers it.
         return sorted({s[0].timestamp(): s for s in schedules}.values(), key=lambda item: item[0], reverse=True)
 
-    def _historical_day_timelines(self, day, schedules, now, cache):
+    def _historical_day(self, day, schedules, now, cache):
         # Indexujeme původní rozvrhy jednou za dávku. Cena a výsledek
         # odvození se sdílí po místních dnech mezi všemi hodinami.
         if "hdo_days" not in cache:
@@ -274,14 +275,18 @@ class SettlementHistory(AccountingRecovery):
             inferred, report = infer_schedule(
                 day, now.tzinfo, days, known, cache["hdo_holidays"].__contains__,
                 source_ok=bool(getattr(self, "_hdo_identity", None))
-                and not conflict and "hdo_schedule_conflict" not in self._reasons
+                and "hdo_schedule_conflict" not in self._reasons
                 and "hdo_source_missing" not in getattr(self, "_source_warnings", ())
                 and "hdo_source_disabled" not in getattr(self, "_source_warnings", ()),
+                target_conflict=conflict,
                 other_days=cache["hdo_other_days"],
             )
-        exact = self._timeline(day, schedules, now, intervals=known)
-        estimate = self._timeline(day, schedules, now, intervals=inferred) if inferred else []
-        return exact, estimate, report
+        # Otisk celé ověřené části zahrnuje i rozšíření téže revize
+        # po půlnoci. Platná cena se běžně přečte bez minutového přepočtu.
+        signature = fingerprint([
+            (row.start.timestamp(), row.end.timestamp(), row.tariff) for row in known
+        ]) if known else None
+        return known, inferred, report, signature
 
     def _hour_cost(self, row, monetary, schedules, now, timeline_cache):
         """Cena jedné uzavřené hodiny: finance → historická cena → archiv.
@@ -320,10 +325,20 @@ class SettlementHistory(AccountingRecovery):
         if old is not None and old_row.get("source") == "monetary_statistic":
             return old, 0.0
         if when.date() not in timeline_cache:
-            timeline_cache[when.date()] = self._historical_day_timelines(
+            timeline_cache[when.date()] = self._historical_day(
                 when.date(), schedules, now, timeline_cache
             )
-        exact, inferred, report = timeline_cache[when.date()]
+        known, inferred, report, signature = timeline_cache[when.date()]
+        if old is not None and signature and old_row.get("hdo_signature") == signature:
+            return old, 0.0
+        price_key = ("hdo_prices", when.date())
+        if price_key not in timeline_cache:
+            exact = self._timeline(when.date(), schedules, now, intervals=known)
+            estimate = self._timeline(when.date(), schedules, now, intervals=inferred) if inferred else []
+            if inferred and not estimate:
+                report = {**report, "reason": "target_pricing_unavailable"}
+            timeline_cache[price_key] = exact, estimate, report
+        exact, estimate, report = timeline_cache[price_key]
         left = when.astimezone(UTC)
         right = left + timedelta(hours=1)
 
@@ -342,13 +357,14 @@ class SettlementHistory(AccountingRecovery):
         if seconds >= 3600 or energy == 0:
             if revision:
                 self.archive.save_cost(revision, stamp, energy, variable, "historical_hdo")
+                self.archive.data["costs"][revision][str(int(stamp))]["hdo_signature"] = signature
             return variable, 0.0
         if old is not None:
             return old, 0.0
         # Odhad zůstává mimo archiv potvrzených cen. Po restartu se
         # obnoví ze stejných původních rozvrhů a ustoupí nové skutečnosti.
         if report is not None:
-            estimated_cost, estimated_seconds = price_hour(inferred)
+            estimated_cost, estimated_seconds = price_hour(estimate)
             estimated_kwh = energy * estimated_seconds / 3600
             timeline_cache.setdefault("hdo_estimates", {})[stamp] = (
                 report, estimated_cost, estimated_kwh

@@ -57,7 +57,7 @@ def holes(intervals, left, right):
     return [(a, b) for a, b in zip(edges[::2], edges[1::2]) if a < b]
 
 
-def infer_schedule(day, tz, days, known, is_holiday, *, source_ok, other_days=()):
+def infer_schedule(day, tz, days, known, is_holiday, *, source_ok, target_conflict=False, other_days=()):
     """Z 14 bezprostředních kandidátů přenes pouze doložené hranice VT/NT."""
     dates = []
     report = {"date": day.isoformat(), "dates": [], "complete": 0, "reason": None}
@@ -75,6 +75,8 @@ def infer_schedule(day, tz, days, known, is_holiday, *, source_ok, other_days=()
         if (cursor.weekday() >= 5) == weekend and not is_holiday(cursor):
             dates.append(cursor)
     report["dates"] = [d.isoformat() for d in dates]
+    if target_conflict:
+        return reject("target_schedule_conflict")
     if not source_ok or any(dates[-1] <= d <= day for d in other_days):
         return reject("source_unverified_or_changed")
     left, right = bounds(day, tz)

@@ -75,15 +75,19 @@ async def test_historical_hdo_mixed_hour_after_restart_and_true_revision(hass):
     for day in sample_days(LEFT.date(), holidays.country_holidays("CZ").__contains__):
         assert obj.archive.save_schedule(source, bounds(day, TZ)[0], sample_rows(day))
 
-    # O skutečné první půlhodině víme, že byla NT. Odhad ocení pouze druhou.
+    # První skutečný interval začíná po půlnoci. Odhad ocení první půlhodinu.
     rows = sample_rows(LEFT.date())
-    assert obj.archive.save_schedule(source, rows[0].start, rows[:1])
+    assert obj.archive.save_schedule(source, rows[0].start, rows[1:])
     obj._load_raw = lambda *args, **kwargs: _raw(raw)
     await obj.async_refresh(NOW, force=True)
     meta = obj.result["metadata"]
     assert meta["historical_hdo_estimate_kwh"] == pytest.approx(1)
     assert meta["historical_hdo_estimates"][0]["complete"] == 14
     assert meta["unpriced_period_kwh"] == 0
+    assert meta["historical_hdo_estimate_cost"] == pytest.approx(
+        obj.billing.profile.price("NT", -10, True)
+    )
+    assert meta["known_period_cost"] >= obj.billing.profile.price("VT", -10, True)
     assert obj.archive.cost(obj._cost_revision, LEFT.timestamp(), 2.0) is None
 
     restored = await ready(hass)
