@@ -286,7 +286,7 @@ class AccountingRecovery:
                 self._reasons.add("archive_write_failed")
                 raise
 
-    async def _ingest(self, raw, now, horizon):
+    async def _ingest(self, raw, now, horizon, *, scan_range=None):
         """Validuje a ukládá zavřené energie; peněžní součty neduplikuje.
 
         Konflikt v čerstvé odpovědi nevymaže archiv, ale zůstává důvodem
@@ -355,8 +355,13 @@ class AccountingRecovery:
                     costs.pop(row["start"], None)
         timelines = {}
         period_start, period_end = self._period(now)
+        # U ruční dávky je starší archiv kontextem pro HDO a sezonní
+        # profil. Ceny zapisujeme jen za hodiny z požadovaného bloku.
+        priced = {}
         for index, row in enumerate(raw["hourly"][self.meter_id]):
             day = datetime.fromtimestamp(row["start"], now.tzinfo).date()
+            if scan_range is not None and not scan_range[0] <= day < scan_range[1]:
+                continue
             if not period_start <= day <= period_end:
                 # Starší sezony potřebují měřenou energii, nikoli dnešní
                 # účetní ceník. Chybějící ceny mimo období nejsou jeho chyba.
@@ -366,12 +371,15 @@ class AccountingRecovery:
             monetary = costs.get(row["start"]) if not self.trial else None
             if not self.contract_known and not self.values["historical_cost_entity"]:
                 monetary = None
-            self._hour_cost(row, monetary, schedules, now, timelines)
+            _, unpriced = self._hour_cost(row, monetary, schedules, now, timelines)
+            if scan_range is not None:
+                priced[row["start"]] = unpriced <= 1e-6
             if index % 24 == 23:
                 # Dlouhé přecenění po změně sazeb nezabere celou smyčku HA.
                 # Zámek chrání archiv, ostatní integrace mezi dny pokračují.
                 await asyncio.sleep(0)
         self.archive.prune(horizon.timestamp())
+        return priced
 
     async def _load_raw(self, now, start, *, scan_end=None):
         """Timeout nezmění úspěšná data; opakujeme jen timeout/OSError.
@@ -694,12 +702,13 @@ class AccountingRecovery:
                     )
                     previous_raw = self.raw
                     try:
-                        await self._ingest(
+                        priced = await self._ingest(
                             raw,
                             now,
                             datetime.combine(
                                 retention_start, time.min, tzinfo=now.tzinfo
                             ),
+                            scan_range=(cursor, right),
                         )
                     finally:
                         # Mezi bloky nesmí cache běžného refreshu používat
@@ -747,10 +756,7 @@ class AccountingRecovery:
                     ).timestamp()
                     if any(
                         r["start"] >= cost_start
-                        and self.archive.cost(
-                            self._cost_revision, r["start"], r["change"]
-                        )
-                        is None
+                        and not priced.get(r["start"], False)
                         for r in rows
                     ):
                         self._reasons.add("historical_hdo_missing")

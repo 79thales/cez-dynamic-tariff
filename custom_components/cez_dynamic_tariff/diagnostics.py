@@ -55,6 +55,9 @@ async def async_get_config_entry_diagnostics(
             "backfill": coordinator.billing.settlement.backfill_state,
             "runs": coordinator.billing.settlement.archive.data["runs"],
             "unpriced_intervals": coordinator.billing.settlement.result.get("metadata", {}).get("unpriced_intervals", []),
+            "historical_hdo_estimates": coordinator.billing.settlement.result.get(
+                "metadata", {}
+            ).get("historical_hdo_estimates", []),
             "forecast_blockers": coordinator.billing.settlement.result.get("metadata", {}).get("forecast_blockers", []),
             "reason_codes": sorted(coordinator.billing.settlement._reasons),
         } if coordinator.billing and coordinator.billing.settlement else None,
