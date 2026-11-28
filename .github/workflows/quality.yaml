@@ -126,6 +126,7 @@ jobs:
         include:
           - homeassistant: ${{ fromJSON(needs.latest-home-assistant.outputs.environment).homeassistant }}
             test_plugin: ${{ fromJSON(needs.latest-home-assistant.outputs.environment).test_plugin }}
+            test_plugin_package: ${{ fromJSON(needs.latest-home-assistant.outputs.environment).test_plugin_package }}
             python: ${{ fromJSON(needs.latest-home-assistant.outputs.environment).python }}
             holidays: "holidays>=0.106"
     steps:
@@ -141,7 +142,7 @@ jobs:
         run: >-
           python -m pip install
           homeassistant==${{ matrix.homeassistant }}
-          pytest-homeassistant-custom-component==${{ matrix.test_plugin }}
+          ${{ matrix.test_plugin_package }}==${{ matrix.test_plugin }}
           pytest-cov
           "${{ matrix.holidays }}"
           "pypdf==6.19.0"

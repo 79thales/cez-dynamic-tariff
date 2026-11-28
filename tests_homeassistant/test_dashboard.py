@@ -7,7 +7,13 @@ import pytest
 from homeassistant.helpers import template
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import parse_yaml
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cez_dynamic_tariff.dashboard import PANEL_PATH
 from custom_components.cez_dynamic_tariff.dashboard_api import (
