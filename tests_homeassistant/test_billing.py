@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import InvalidData
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

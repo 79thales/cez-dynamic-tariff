@@ -10,6 +10,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.file import WriteError
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

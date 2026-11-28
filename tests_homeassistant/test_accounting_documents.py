@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

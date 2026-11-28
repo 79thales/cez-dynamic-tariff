@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import (

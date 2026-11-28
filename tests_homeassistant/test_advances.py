@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

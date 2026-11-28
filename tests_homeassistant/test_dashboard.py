@@ -7,6 +7,7 @@ import pytest
 from homeassistant.helpers import template
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import parse_yaml
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

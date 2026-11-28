@@ -9,6 +9,7 @@ import pytest
 from aiohttp.resolver import ThreadedResolver
 from homeassistant.components.file_upload import FileUploadData
 from homeassistant.data_entry_flow import FlowResultType
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry

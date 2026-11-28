@@ -4,6 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from homeassistant.components.energy.data import async_get_manager
+
 # Obě testovací prostředí instalují pouze svůj odpovídající plugin.
 try:
     from pytest_homeassistant.common import MockConfigEntry
