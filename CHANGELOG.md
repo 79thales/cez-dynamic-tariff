@@ -1,10 +1,16 @@
 # Changelog
 
-## 1.1.4 – 2026-11-28
+## 1.1.5 – 2026-11-28
+
+### Čeština
 
 - Historické účetnictví umí dopočítat chybějící VT/NT z 14 úplných a shodných
   dní stejného typu. Pro cílový den používá jeho měření a tehdy platné ceny.
   Přehled vykazuje odhad odděleně a pozdější doložený rozvrh jej nahradí.
+
+## 1.1.4 – nevydaný tag
+
+Balicí kontrola zastavila vydání. Obsah změny je vydán ve verzi 1.1.5.
 
 ## 1.1.3 – 2026-11-28
 
