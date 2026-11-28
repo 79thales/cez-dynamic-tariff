@@ -117,8 +117,11 @@ jobs:
           PY
 
       - name: Run real Home Assistant lifecycle tests
+        # Core 2026.11 musí nastavit alias httpx před autodetekcí pluginů
+        # pytestu. Jinak může respx podle pořadí entry points importovat httpx první.
         run: >-
-          pytest tests_homeassistant -q
+          python -c 'import homeassistant; import pytest; raise SystemExit(pytest.main())'
+          tests_homeassistant -q
           --cov=custom_components.cez_dynamic_tariff
           --cov-report=term-missing
 
@@ -168,7 +171,10 @@ jobs:
           PY
 
       - name: Run real Home Assistant lifecycle tests
+        # Core 2026.11 musí nastavit alias httpx před autodetekcí pluginů
+        # pytestu. Jinak může respx podle pořadí entry points importovat httpx první.
         run: >-
-          pytest tests_homeassistant -q
+          python -c 'import homeassistant; import pytest; raise SystemExit(pytest.main())'
+          tests_homeassistant -q
           --cov=custom_components.cez_dynamic_tariff
           --cov-report=term-missing
