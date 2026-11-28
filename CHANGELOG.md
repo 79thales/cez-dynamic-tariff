@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.3 – 2026-11-28
+
+### Čeština
+
+- Validační sada pro HA 2026.11.3 používá oficiální pytest-homeassistant se shodnou verzí core.
+
+### English
+
+- Validation for HA 2026.11.3 uses the official pytest-homeassistant package at the matching core version.
+
 ## 1.1.2 – 2026-11-18
 
 ### Čeština
