@@ -67,3 +67,38 @@ set_automatic_advances:
       required: true
       selector:
         boolean:
+
+import_historical_hdo:
+  name: Importovat původní historický rozvrh HDO
+  description: Uloží původní snímky z důvěryhodného zdroje do účetního archivu a spustí přepočet vybraných uzavřených dnů. Vyžaduje správce.
+  fields:
+    entry_id:
+      name: ID účetní instance
+      selector:
+        text:
+    source_entity:
+      name: Senzor původního rozvrhu
+      required: true
+      selector:
+        entity:
+          domain: sensor
+    reference:
+      name: Označení původního podkladu
+      required: true
+      selector:
+        text:
+    start:
+      name: První uzavřený den včetně
+      required: true
+      selector:
+        date:
+    end:
+      name: Poslední uzavřený den včetně
+      required: true
+      selector:
+        date:
+    snapshots:
+      name: Původní snímky s last_update a schedule
+      required: true
+      selector:
+        object:
