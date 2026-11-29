@@ -148,3 +148,30 @@ Profil používá měsíční denní průměry z úplných historických dní, s
 Odhad nákladů doplňuje známou spotřebu sezónním odhadem zbývajících dní a průměrnou cenou nynějšího dvoudenního cenového výhledu. Změny počasí, fotovoltaiky, baterie, rozložení spotřeby mezi pásma a budoucích ceníků tím nejsou předpovězené. Výsledek je odhad, nikoliv budoucí faktura. Úplnost skutečných vstupů a použitá cenová metoda jsou v atributech. Ověřená předchozí faktura a dnešní odhad mají v dashboardu odlišné popisky.
 
 Platby, odečty a starší vyúčtování se uchovávají lokálně v nastavení Home Assistantu; diagnostika je rediguje. Soubory zákazníka se nesmějí publikovat v repozitáři ani release artefaktu.
+
+### Doplnění původního HDO ze zálohy
+
+Pokud živý Recorder už rozvrh neuchovává, zkopírujte databázi SQLite ze
+zálohy mimo provozní Home Assistant. Skript `scripts/export_historical_hdo.py`
+ze záložní databáze jen čte. Například:
+
+```text
+python scripts/export_historical_hdo.py /cesta/ke/kopii.db --entity sensor.hdo_schedule --start 2026-10-01 --end 2026-10-31 --reference zaloha-2026-11-01 --output hdo.json
+```
+
+Jako správce předejte obsah souboru jako data akce
+`cez_dynamic_tariff.import_historical_hdo` v Nástrojích pro vývojáře.
+Zdroj musí odpovídat nastavenému senzoru rozvrhu. Podklady musí obsahovat
+původní `last_update` a intervaly s explicitním časovým posunem. Akce uloží
+podklady a spustí stejný dávkový přepočet jako tlačítko. Sledujte
+`accounting_backfill_status` a seznam zbývajících neoceněných intervalů.
+Označení zálohy zůstane v účetním archivu u příslušné revize. Importované
+originály se ponechávají i po běžné retenci rozvrhů. Zadaný rozsah lze
+přepočítat také mimo aktuální zúčtovací období, pokud pro něj mají
+historická měření a ceny dostatečné pokrytí. Finanční senzory zobrazují
+nadále zvolené zúčtovací období.
+
+Opakovaný import stejných podkladů pouze obnoví přepočet. Rozpor v rámci
+téže revize zastaví celou dávku před zápisem. Doložený rozvrh má přednost
+před 14denním odhadem. Ocenění dál vyžaduje naměřené kWh a použitelný
+historický ceník. Po restartu zůstane importovaný rozvrh v účetním archivu.

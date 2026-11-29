@@ -4,6 +4,7 @@ from datetime import date
 
 import voluptuous as vol
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN
 
@@ -16,7 +17,7 @@ def register_services(hass):
     se odmítá před spuštěním; úspěšné přijetí není dokončení backfillu.
     """
 
-    async def backfill(call):
+    def settlement(call):
         entries = [
             e
             for e in hass.config_entries.async_entries(DOMAIN)
@@ -28,6 +29,10 @@ def register_services(hass):
         obj = runtime.billing.settlement if runtime and runtime.billing else None
         if obj is None:
             raise ServiceValidationError("Selected Accounting entry is not loaded")
+        return obj
+
+    async def backfill(call):
+        obj = settlement(call)
         try:
             start = (
                 date.fromisoformat(call.data["start"])
@@ -50,4 +55,29 @@ def register_services(hass):
                 vol.Optional("end"): str,
             }
         ),
+    )
+
+    async def import_hdo(call):
+        obj = settlement(call)
+        try:
+            start = date.fromisoformat(call.data["start"])
+            end = date.fromisoformat(call.data["end"])
+        except ValueError as err:
+            raise ServiceValidationError("Použijte místní data ve formátu YYYY-MM-DD") from err
+        await obj.async_import_historical_hdo(
+            source_entity=call.data["source_entity"], reference=call.data["reference"],
+            snapshots=call.data["snapshots"], start=start, end=end,
+        )
+
+    # Import mění důvěryhodné účetní podklady. Smí jej volat jen správce HA.
+    async_register_admin_service(
+        hass, DOMAIN, "import_historical_hdo", import_hdo,
+        vol.Schema({
+            vol.Optional("entry_id"): str,
+            vol.Required("source_entity"): str,
+            vol.Required("reference"): str,
+            vol.Required("start"): str,
+            vol.Required("end"): str,
+            vol.Required("snapshots"): [dict],
+        }),
     )

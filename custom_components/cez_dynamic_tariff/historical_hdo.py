@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 
-from .pricing import HdoInterval
+from .pricing import HdoInterval, parse_hdo_schedule
 
 DAY = timedelta(days=1)
 SAMPLE_SIZE = 14
@@ -112,3 +112,40 @@ def infer_schedule(day, tz, days, known, is_holiday, *, source_ok, target_confli
         for r in template
         if r.start < b and a < r.end
     ], report
+
+
+def prepare_original_schedules(snapshots, first, last, now):
+    """Ověř původní revize a ořízni je na zadané uzavřené místní dny.
+
+    Historická revize používá totéž pravidlo platnosti a koncovou
+    sekundu jako Recorder. Časy musí mít offset kvůli opakované hodině.
+    """
+    if not 1 <= len(snapshots) <= 1000:
+        raise ValueError("Předejte 1 až 1000 původních snímků HDO")
+    if first > last or last >= now.date() or (last - first).days > 1096:
+        raise ValueError("Import vyžaduje uzavřené místní dny v rozsahu nejvýše tří let")
+    left, _ = bounds(first, now.tzinfo)
+    _, right = bounds(last, now.tzinfo)
+    prepared = []
+    for item in snapshots:
+        try:
+            updated = datetime.fromisoformat(item["last_update"])
+            schedule = item["schedule"]
+            if (
+                updated.utcoffset() is None or updated > now or not 1 <= len(schedule) <= 200
+                or any(datetime.fromisoformat(row[key]).utcoffset() is None
+                       for row in schedule for key in ("start", "end"))
+            ):
+                raise ValueError
+            rows = parse_hdo_schedule(schedule, now.tzinfo, updated + timedelta(days=6))
+        except (KeyError, OverflowError, TypeError, ValueError) as err:
+            raise ValueError("Neplatné datum nebo rozvrh v původním snímku HDO") from err
+        if not rows:
+            raise ValueError("Neplatný nebo prázdný původní rozvrh HDO")
+        clipped = [HdoInterval(max(r.start, left), min(r.end, right), r.tariff)
+                   for r in rows if r.start < right and left < r.end]
+        if clipped:
+            prepared.append((updated, clipped))
+    if not prepared:
+        raise ValueError("Snímky nepokrývají žádný okamžik požadovaných dnů")
+    return prepared

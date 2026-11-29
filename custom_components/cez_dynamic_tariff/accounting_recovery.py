@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from .accounting_archive import AccountingArchive, fingerprint, normalize_rows
 from .accounting_storage import AccountingStore
 from .const import DOMAIN
+from .historical_hdo import HDO_LOOKBACK, prepare_original_schedules
 from .settlement import default_period
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class AccountingRecovery:
         self.archive = AccountingArchive()
         self._history_lock = asyncio.Lock()
         self._backfill_task = None
+        self._hdo_import_active = False
         self._closing = False
         self._store_loaded = False
         self._store_writable = True
@@ -286,7 +288,7 @@ class AccountingRecovery:
                 self._reasons.add("archive_write_failed")
                 raise
 
-    async def _ingest(self, raw, now, horizon, *, scan_range=None):
+    async def _ingest(self, raw, now, horizon, *, scan_range=None, price_selected=False):
         """Validuje a ukládá zavřené energie; peněžní součty neduplikuje.
 
         Konflikt v čerstvé odpovědi nevymaže archiv, ale zůstává důvodem
@@ -357,12 +359,12 @@ class AccountingRecovery:
         period_start, period_end = self._period(now)
         # U ruční dávky je starší archiv kontextem pro HDO a sezonní
         # profil. Ceny zapisujeme jen za hodiny z požadovaného bloku.
-        priced = {}
+        price_gaps = {}
         for index, row in enumerate(raw["hourly"][self.meter_id]):
             day = datetime.fromtimestamp(row["start"], now.tzinfo).date()
             if scan_range is not None and not scan_range[0] <= day < scan_range[1]:
                 continue
-            if not period_start <= day <= period_end:
+            if not price_selected and not period_start <= day <= period_end:
                 # Starší sezony potřebují měřenou energii, nikoli dnešní
                 # účetní ceník. Chybějící ceny mimo období nejsou jeho chyba.
                 continue
@@ -372,14 +374,15 @@ class AccountingRecovery:
             if not self.contract_known and not self.values["historical_cost_entity"]:
                 monetary = None
             _, unpriced = self._hour_cost(row, monetary, schedules, now, timelines)
-            if scan_range is not None:
-                priced[row["start"]] = unpriced <= 1e-6
+            if scan_range is not None and unpriced > 1e-6:
+                price_gaps[row["start"]] = day
             if index % 24 == 23:
                 # Dlouhé přecenění po změně sazeb nezabere celou smyčku HA.
                 # Zámek chrání archiv, ostatní integrace mezi dny pokračují.
                 await asyncio.sleep(0)
-        self.archive.prune(horizon.timestamp())
-        return priced
+        # Nejstarší oceňovaný den stále potřebuje vzorky HDO před svým datem.
+        self.archive.prune(horizon.timestamp(), schedule_horizon=(horizon - HDO_LOOKBACK).timestamp())
+        return price_gaps
 
     async def _load_raw(self, now, start, *, scan_end=None):
         """Timeout nezmění úspěšná data; opakujeme jen timeout/OSError.
@@ -592,6 +595,60 @@ class AccountingRecovery:
                 self.result = {"accounting_status": "history_unavailable"}
             self._decorate(now)
 
+    async def async_import_historical_hdo(self, *, source_entity, reference, snapshots, start, end):
+        """Doplň původní revize do účetního archivu a přepočítej zadané dny.
+
+        Zámek sdílí Recorder refresh i dávkový backfill. Konflikt či chyba
+        zápisu zahodí celý rozpracovaný import. Zrušení po zahájení ukládání
+        nechá atomický zápis dokončit. Po restartu stačí zopakovat přepočet.
+        """
+        async with self._history_lock:
+            await self.async_initialize()
+            if self._closing or not self.values["accounting_enabled"] or not self._store_writable:
+                raise HomeAssistantError("Účetní archiv není dostupný pro zápis")
+            if self._backfill_task and not self._backfill_task.done():
+                raise HomeAssistantError("Počkejte na dokončení běžícího přepočtu")
+            self._identities()
+            if not self._resolved_schedule or source_entity != self._resolved_schedule:
+                raise HomeAssistantError("Zdroj snímků nesouhlasí s nastaveným zdrojem HDO")
+            now = dt_util.now().astimezone(self.coordinator._local_tz())
+            reference = reference.strip()
+            if not 1 <= len(reference) <= 160:
+                raise HomeAssistantError("Uveďte označení původní zálohy (1 až 160 znaků)")
+            self._hdo_import_active = True
+            try:
+                # Parsování rozsáhlé dávky neběží na hlavní smyčce HA.
+                try:
+                    prepared = await self.hass.async_add_executor_job(
+                        prepare_original_schedules, snapshots, start, end, now
+                    )
+                except ValueError as err:
+                    raise HomeAssistantError(str(err)) from err
+                entry = getattr(self.coordinator, "entry", None)
+                if self._closing or (
+                    entry and self.coordinator.options_snapshot != dict(entry.options)
+                ):
+                    raise HomeAssistantError("Při přípravě importu se změnila konfigurace")
+                original = self.archive
+                staged = AccountingArchive(original.data)
+                origins = staged.data.setdefault("schedule_origins", {}).setdefault(self._hdo_identity, {})
+                for updated, rows in prepared:
+                    if not staged.save_schedule(self._hdo_identity, updated, rows):
+                        raise HomeAssistantError("Rozpor ve stejné původní revizi HDO. Nic se neuložilo")
+                    references = origins.setdefault(str(updated.timestamp()), [])
+                    if reference not in references:
+                        references.append(reference)
+                self.archive = staged
+                try:
+                    await self._persist()
+                except (HomeAssistantError, OSError):
+                    self.archive = original
+                    raise
+            finally:
+                self._hdo_import_active = False
+            if not self._closing:
+                self.async_start_history_backfill(start=start, end=end)
+
     def async_start_history_backfill(self, *, start=None, end=None):
         """Přijme jeden scan; druhý stisk vrátí False a běh nezdvojí."""
         if self._closing or not self.values["accounting_enabled"]:
@@ -600,7 +657,7 @@ class AccountingRecovery:
             raise HomeAssistantError(
                 "Accounting archive is invalid; original file preserved"
             )
-        if self._backfill_task and not self._backfill_task.done():
+        if self._hdo_import_active or (self._backfill_task and not self._backfill_task.done()):
             return False
         now = dt_util.now().astimezone(self.coordinator._local_tz())
         period_start, _ = self._period(now)
@@ -636,6 +693,7 @@ class AccountingRecovery:
                 "cursor": cursor.isoformat(),
                 "processed_blocks": 0,
                 "total_blocks": ((last - first).days // BLOCK_DAYS) + 1,
+                "selected_range": start is not None or end is not None,
                 "revision": self._cost_revision,
                 "gaps": [],
                 "started_at": now.isoformat(),
@@ -702,13 +760,14 @@ class AccountingRecovery:
                     )
                     previous_raw = self.raw
                     try:
-                        priced = await self._ingest(
+                        price_gaps = await self._ingest(
                             raw,
                             now,
                             datetime.combine(
                                 retention_start, time.min, tzinfo=now.tzinfo
                             ),
                             scan_range=(cursor, right),
+                            price_selected=state.get("selected_range", False),
                         )
                     finally:
                         # Mezi bloky nesmí cache běžného refreshu používat
@@ -754,12 +813,18 @@ class AccountingRecovery:
                         time.min,
                         tzinfo=now.tzinfo,
                     ).timestamp()
-                    if any(
-                        r["start"] >= cost_start
-                        and not priced.get(r["start"], False)
-                        for r in rows
-                    ):
-                        self._reasons.add("historical_hdo_missing")
+                    # Vlastní rozsah může ležet mimo právě zobrazené období.
+                    # Starý kontrolní odečet má dál přednost uvnitř svého období.
+                    _, period_end = self._period(now)
+                    for stamp, day in price_gaps.items():
+                        if stamp < cost_start and (
+                            not state.get("selected_range") or period_start <= day <= period_end
+                        ):
+                            continue
+                        self._reasons.add(
+                            "historical_price_missing" if self._profile_at(day) is None
+                            else "historical_hdo_missing"
+                        )
                     if self._reasons:
                         state["gaps"] = (
                             state.get("gaps", [])
@@ -808,7 +873,8 @@ class AccountingRecovery:
                 await self.async_refresh(dt_util.now(), force=True)
                 state.update(
                     status="incomplete"
-                    if state.get("gaps") or self._reasons
+                    if state.get("gaps") or not self._last_refresh_successful
+                    or (not state.get("selected_range") and self._reasons)
                     else "completed",
                     phase="finished",
                     completed_at=dt_util.now().isoformat(),

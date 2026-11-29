@@ -142,6 +142,17 @@ class AccountingArchive:
                         ):
                             raise ValueError("archive_schedule_invalid")
                         cursor = row["end"]
+            origins = saved.get("schedule_origins", {})
+            if not isinstance(origins, dict) or any(
+                not isinstance(revisions, dict) or any(
+                    key not in saved["schedules"].get(source, {})
+                    or not isinstance(references, list)
+                    or any(not isinstance(ref, str) or not 1 <= len(ref) <= 160 for ref in references)
+                    for key, references in revisions.items()
+                )
+                for source, revisions in origins.items()
+            ):
+                raise ValueError("archive_schedule_origins_invalid")
             self.data = copy.deepcopy(saved)
             bindings = self.data.setdefault("bindings", {})
             if not isinstance(bindings, dict) or any(
@@ -247,7 +258,7 @@ class AccountingArchive:
         records[key] = merged
         return True
 
-    def prune(self, horizon):
+    def prune(self, horizon, *, schedule_horizon=None):
         """Retence podle nejstarší potřebné hranice; prázdné namespace odstraníme."""
         for section in ("energy", "costs"):
             for identity, records in list(self.data[section].items()):
@@ -256,7 +267,15 @@ class AccountingArchive:
                 }
                 if not self.data[section][identity]:
                     del self.data[section][identity]
+        cutoff = horizon if schedule_horizon is None else schedule_horizon
+        origins = self.data.get("schedule_origins", {})
         for identity, records in list(self.data["schedules"].items()):
-            self.data["schedules"][identity] = {
-                k: v for k, v in records.items() if any(r["end"] > horizon for r in v)
+            # Obnovené původní doklady uchováme pro budoucí ruční přepočet
+            # i po běžné retenci Recorderu. Energetické a cenové řady mají vlastní retenci.
+            retained = {
+                key: rows for key, rows in records.items()
+                if key in origins.get(identity, {}) or any(row["end"] > cutoff for row in rows)
             }
+            self.data["schedules"][identity] = retained
+            if identity in origins:
+                origins[identity] = {k: v for k, v in origins[identity].items() if k in retained}

@@ -2,18 +2,31 @@
 
 from copy import deepcopy
 from datetime import date, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import holidays
 import pytest
+from homeassistant.auth.const import GROUP_ID_READ_ONLY
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 
 from custom_components.cez_dynamic_tariff.accounting_archive import AccountingArchive
+from custom_components.cez_dynamic_tariff.accounting_services import register_services
+from custom_components.cez_dynamic_tariff.const import DOMAIN
 from custom_components.cez_dynamic_tariff.historical_hdo import (
     bounds,
     index_schedules,
     infer_schedule,
 )
 from custom_components.cez_dynamic_tariff.pricing import HdoInterval
-from tests_homeassistant.test_accounting_recovery import LEFT, NOW, raw_data, ready
+from tests_homeassistant.test_accounting_recovery import (
+    LEFT,
+    NOW,
+    MockConfigEntry,
+    raw_data,
+    ready,
+)
 from tests_homeassistant.test_settlement import TZ
 
 
@@ -130,3 +143,120 @@ async def test_october_gap_stays_unpriced(hass):
     assert len(meta["unpriced_intervals"]) == 15
     assert meta["historical_hdo_estimate_cost"] == 0
     assert meta["historical_hdo_estimates"][0]["complete"] == 0
+
+
+async def test_original_backup_repairs_all_measured_gaps_for_selected_days(
+    hass, hass_admin_user, freezer
+):
+    """Orientační vzorky chybí, jeden původní rozvrh ocení všech 15 hodin."""
+    day = date(2026, 10, 11)
+    left, right = bounds(day, TZ)
+    now = right.astimezone(TZ)
+    freezer.move_to(now)
+    hass.states.async_set("sensor.schedule", "ready")
+    obj = await ready(hass)
+    raw = raw_data(schedule=False)
+    raw["closed_hour"] = raw["midnight"] = now
+    raw["hourly"]["sensor.import"] = [
+        {"start": (left + timedelta(hours=i)).timestamp(), "change": kwh}
+        for i, kwh in enumerate([1.5] * 14 + [1.61])
+    ]
+    obj._load_raw = AsyncMock(side_effect=lambda *args, **kwargs: deepcopy(raw))
+    await obj.async_refresh(now, force=True)
+    previous = obj.result["metadata"]
+    assert previous["unpriced_period_kwh"] == pytest.approx(22.61)
+    snapshots = [{
+        "last_update": left.isoformat(),
+        "schedule": [{"start": left.isoformat(), "end": right.isoformat(), "tariff": "NT"}],
+    }]
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    entry.runtime_data = SimpleNamespace(billing=SimpleNamespace(settlement=obj))
+    register_services(hass)
+    data = {
+        "source_entity": "sensor.schedule", "reference": "test backup",
+        "snapshots": snapshots, "start": day.isoformat(), "end": day.isoformat(),
+    }
+    viewer = await hass.auth.async_create_user("viewer", group_ids=[GROUP_ID_READ_ONLY])
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN, "import_historical_hdo", data, blocking=True, context=Context(user_id=viewer.id),
+        )
+    await hass.services.async_call(
+        DOMAIN, "import_historical_hdo", data, blocking=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    await obj._backfill_task
+    meta = obj.result["metadata"]
+    assert meta["unpriced_period_kwh"] == 0
+    assert meta["historical_hdo_estimate_kwh"] == 0
+    assert meta["known_period_cost"] > previous["known_period_cost"]
+    saved = obj.archive.snapshot()
+    assert AccountingArchive(saved).data["schedule_origins"][obj._hdo_identity] == {
+        str(left.timestamp()): ["test backup"],
+    }
+
+
+async def test_original_import_rejects_wrong_source_conflict_and_failed_save(hass, freezer):
+    """Chybný doklad ani chyba disku nesmějí přepsat platnou revizi."""
+    freezer.move_to(NOW)
+    hass.states.async_set("sensor.schedule", "ready")
+    obj = await ready(hass)
+    day = LEFT.date()
+    left, right = bounds(day, TZ)
+    assert obj.archive.save_schedule(obj._hdo_identity, left, [HdoInterval(left, right, "NT")])
+    initial = obj.archive.snapshot()
+    snap = {"last_update": left.isoformat(), "schedule": [
+        {"start": left.isoformat(), "end": right.isoformat(), "tariff": "VT"},
+    ]}
+    earlier = {**snap, "last_update": (left - timedelta(hours=1)).isoformat()}
+    args = {"reference": "test backup", "snapshots": [earlier, snap], "start": day, "end": day}
+    with pytest.raises(HomeAssistantError, match="Zdroj"):
+        await obj.async_import_historical_hdo(source_entity="sensor.other", **args)
+    with pytest.raises(HomeAssistantError, match="Rozpor"):
+        await obj.async_import_historical_hdo(source_entity="sensor.schedule", **args)
+    assert obj.archive.snapshot() == initial
+    obj._persist = AsyncMock(side_effect=OSError("disk"))
+    args["snapshots"] = [earlier]
+    with pytest.raises(OSError, match="disk"):
+        await obj.async_import_historical_hdo(source_entity="sensor.schedule", **args)
+    assert obj.archive.snapshot() == initial
+    assert obj._backfill_task is None
+
+
+def test_origin_survives_schedule_retention():
+    """Opravený původní podklad je k dispozici i při pozdějším přepočtu."""
+    archive = AccountingArchive()
+    rows = sample_rows(LEFT.date())
+    first, later = LEFT, LEFT + timedelta(hours=1)
+    assert archive.save_schedule("source", first, rows)
+    assert archive.save_schedule("source", later, rows)
+    archive.data["schedule_origins"] = {"source": {str(first.timestamp()): ["test backup"]}}
+    archive.prune((later + timedelta(days=2)).timestamp())
+    reopened = AccountingArchive(archive.snapshot())
+    assert set(reopened.data["schedules"]["source"]) == {str(first.timestamp())}
+
+
+async def test_selected_historical_day_is_priced_outside_accounting_period(hass, freezer):
+    """Výběr dne se oceňuje i před aktuálním účetním obdobím."""
+    freezer.move_to(NOW)
+    obj = await ready(hass)
+    day = LEFT.date() - timedelta(days=1)
+    left, right = bounds(day, TZ)
+    raw = raw_data(schedule=False)
+    raw["hourly"]["sensor.import"] = [
+        {"start": (left + timedelta(hours=i)).timestamp(), "change": 1.0} for i in range(24)
+    ]
+    obj._load_raw = AsyncMock(side_effect=lambda *args, **kwargs: deepcopy(raw))
+    snapshots = [{"last_update": left.isoformat(), "schedule": [
+        {"start": left.isoformat(), "end": right.isoformat(), "tariff": "NT"},
+    ]}]
+    await obj.async_import_historical_hdo(
+        source_entity="sensor.schedule", reference="test backup",
+        snapshots=snapshots, start=day, end=day,
+    )
+    await obj._backfill_task
+    assert obj.archive.cost(obj._cost_revision, left.timestamp(), 1.0) is not None
+    assert obj.backfill_state["status"] == "completed"
+    assert obj.backfill_state["gaps"] == []
+    assert "energy_history_gap" in obj.result["metadata"]["reason_codes"]
