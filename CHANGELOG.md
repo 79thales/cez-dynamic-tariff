@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.6 – 2026-11-29
+
+### Čeština
+
+- Správce může obnovit původní rozvrhy VT/NT ze záložního Recorderu a spustit
+  dávkový přepočet zvolených dní. Účetní archiv si uchová původ revizí.
+- Přepočet zvoleného rozsahu rozlišuje chybějící podklady v daných dnech od
+  neúplnosti zbytku zúčtovacího období.
+
 ## 1.1.5 – 2026-11-28
 
 ### Čeština
