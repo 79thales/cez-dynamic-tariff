@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.7 – 2026-12-03
+
+### Čeština
+
+- Vygenerovaný dashboard zobrazuje ceník odběrného místa jako souvislou tabulku
+  v procentním režimu i při pevných pásmech. Opravu připravil @zajdee v PR #8.
+- Stávající uložený dashboard lze opravit převzetím karty „Ceník odběrného místa“
+  z náhledu **Generate dashboard**. Aktualizace integrace sama uložené pohledy
+  nepřepíše.
+
 ## 1.1.6 – 2026-11-29
 
 ### Čeština
