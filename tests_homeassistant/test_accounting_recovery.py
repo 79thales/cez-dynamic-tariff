@@ -509,3 +509,21 @@ async def test_actual_store_round_trip_preserves_verified_hour(hass):
         {"start": stamp, "end": stamp + 3600, "change": 2.5}
     ]
     assert restored.cost("revision", stamp, 2.5) == 9.25
+
+
+async def test_late_edc_statistic_replaces_startup_cache(hass):
+    """První minutová aktualizace po načtení EDC už smí číst částku v Kč."""
+    obj = await ready(hass)
+    obj.values["shared_income_entity"] = "sensor.edc_startup"
+    first = {**raw_data(), "revenue_id": "sensor.edc_startup"}
+    second = {**raw_data(), "revenue_id": "edc_sharing:income"}
+    second["hourly"]["edc_sharing:income"] = [{"start": LEFT.timestamp(), "change": 12}]
+    obj._load_raw = AsyncMock(side_effect=[first, second])
+    await obj.async_refresh(NOW, force=True)
+    hass.states.async_set("sensor.edc_startup", "ready", {
+        "energy_revenue_statistic_id": "edc_sharing:income",
+    })
+    await obj.async_refresh(NOW + timedelta(minutes=1))
+    assert obj.result["period_shared_income"] == 12
+    await obj.async_refresh(NOW + timedelta(minutes=2))
+    assert obj._load_raw.await_count == 2

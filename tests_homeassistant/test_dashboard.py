@@ -104,8 +104,9 @@ def request(item, number=1):
     }
 
 
+@pytest.mark.parametrize("compact", [False, True])
 async def test_preview_resolves_renames_and_hdo_device_without_writes(
-    hass, hass_ws_client, entity_registry, device_registry
+    hass, hass_ws_client, entity_registry, device_registry, compact
 ):
     item = entry(hass)
     entity_registry.async_get_or_create(
@@ -131,7 +132,7 @@ async def test_preview_resolves_renames_and_hdo_device_without_writes(
         entity_registry.async_get_or_create(
             domain,
             "cez_distribuce",
-            f"{key}_example",
+            f"example_{key.replace('_', '')}" if compact else f"{key}_example",
             config_entry=hdo,
             device_id=device.id,
             suggested_object_id=object_id,

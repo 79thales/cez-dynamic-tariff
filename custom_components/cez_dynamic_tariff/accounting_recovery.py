@@ -518,6 +518,12 @@ class AccountingRecovery:
             start, end = self._period(now)
             if (
                 not force
+                # Při startu se může EDC načíst až po prvním výpočtu.
+                # Nově dostupná peněžní statistika musí nahradit dočasný
+                # diagnostický senzor již při příští aktualizaci. Zámek
+                # zůstává společný a po chybě platí původní interval opakování.
+                and not (self._last_refresh_successful and self.raw is not None
+                         and self.raw.get("revenue_id") != self._revenue_id())
                 and self._last_attempt is not None
                 and self._last_attempt.date() == now.date()
                 and 0 <= now.timestamp() - self._last_attempt.timestamp() < 300
