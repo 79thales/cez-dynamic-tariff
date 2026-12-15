@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 – 2026-12-15
+
+### Čeština
+
+- Generate dashboard rozpozná rovněž identifikátory ČEZ HDO bez podtržítek.
+  Starší zástupný odkaz na platnost rozvrhu v přehledu lze opravit z náhledu.
+- Pokud se po startu zpřístupní peněžní statistika EDC, následující
+  aktualizace ji použije bez čekání na konec pětiminutové mezipaměti.
+
 ## 1.2.0 – 2026-12-15
 
 ### Čeština

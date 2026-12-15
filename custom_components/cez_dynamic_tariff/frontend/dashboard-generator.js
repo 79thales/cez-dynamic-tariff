@@ -258,10 +258,13 @@ function reuseCurrentCezViews(generated, current) {
     // nekopírujeme podruhé a existující nastavení uživatele zachováme.
     for (const [i,section] of (fallback.sections || []).entries()) {
       const card = section.cards?.find(c => c.type === "custom:cez-accounting-insights");
-      if (card && cloned.sections?.[i]?.cards && !cloned.sections.some(s =>
-          s.cards?.some(c=>c.type === card.type && c.mode === card.mode))) {
-        cloned.sections[i].cards.push(JSON.parse(JSON.stringify(card)));
-      }
+      if (!card || !cloned.sections?.[i]?.cards) continue;
+      const previous = cloned.sections.flatMap(s=>s.cards || [])
+        .find(c=>c.type === card.type && c.mode === card.mode);
+      if (!previous) cloned.sections[i].cards.push(JSON.parse(JSON.stringify(card)));
+      // Opravit jen zástupný odkaz starší šablony. Ruční výběr ponechat.
+      else if (previous.valid_until === "sensor.cez_dynamic_tariff_hdo_valid_until_unavailable" && card.valid_until)
+        previous.valid_until = card.valid_until;
     }
     if (index === 1) cezAddAccountingRecovery(cloned, fallback);
     cloned.path = path + suffixes[index];

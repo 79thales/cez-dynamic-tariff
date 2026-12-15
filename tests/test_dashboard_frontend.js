@@ -366,3 +366,13 @@ test("Rezerva, částečná splátka, meziroční součet a bezpečný export", 
   assert.equal(ui.cezYearChange({...current,full:false},old),null);
   assert.match(ui.cezExcel([["A&B",null]]),/A&amp;B.*<Cell\/>/);
 });
+test("Náhled opraví jen zástupnou platnost HDO a ponechá místní volbu", () => {
+  const tpl = JSON.parse(fs.readFileSync("custom_components/cez_dynamic_tariff/dashboard_template.json","utf8"));
+  const old = clone(tpl);
+  const card = data => data.views[0].sections[2].cards.at(-1);
+  card(tpl).valid_until = "sensor.valid";
+  card(old).valid_until = "sensor.cez_dynamic_tariff_hdo_valid_until_unavailable";
+  assert.equal(card(context.reuseCurrentCezViews(tpl,old)).valid_until,"sensor.valid");
+  card(old).valid_until = "sensor.local";
+  assert.equal(card(context.reuseCurrentCezViews(tpl,old)).valid_until,"sensor.local");
+});

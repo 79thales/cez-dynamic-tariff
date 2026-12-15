@@ -95,9 +95,12 @@ def _sources(hass, entry):
         for item in er.async_entries_for_device(registry, selected.device_id):
             if item.platform != selected.platform or item.disabled_by is not None:
                 continue
-            if "data_valid_until" in item.unique_id.lower():
+            # Různé verze ČEZ HDO používají data_valid_until i datavaliduntil.
+            # Párujeme pouze aktivní senzory stejného zařízení a platformy.
+            key = item.unique_id.lower().replace("_", "")
+            if "datavaliduntil" in key:
                 hdo["HDO_VALID_UNTIL"] = item.entity_id
-            if "data_age_days" in item.unique_id.lower():
+            if "dataagedays" in key:
                 hdo["HDO_AGE"] = item.entity_id
     return entities, hdo
 
