@@ -145,7 +145,7 @@ Dříve uložená ověřená vyúčtování, měsíční profily a historické c
 
 Profil používá měsíční denní průměry z úplných historických dní, s 23/25 hodinami při změně času. Chybějící hodiny a současný rozpracovaný den průměr nesnižují. Pokud pro budoucí zimní měsíc nejsou úplné dny ani měsíční údaje staršího vyúčtování, zimní odběr se nevymýšlí z léta a prognóza zůstává neúplná.
 
-Odhad nákladů doplňuje známou spotřebu sezónním odhadem zbývajících dní a průměrnou cenou nynějšího dvoudenního cenového výhledu. Změny počasí, fotovoltaiky, baterie, rozložení spotřeby mezi pásma a budoucích ceníků tím nejsou předpovězené. Výsledek je odhad, nikoliv budoucí faktura. Úplnost skutečných vstupů a použitá cenová metoda jsou v atributech. Ověřená předchozí faktura a dnešní odhad mají v dashboardu odlišné popisky.
+Odhad nákladů doplňuje známou spotřebu sezónním odhadem zbývajících dní a [cenou váženou odběrem za čtyři týdny](accounting-insights.md), případně průměrem dvoudenního výhledu. Změny počasí, fotovoltaiky, baterie, rozložení spotřeby mezi pásma a budoucích ceníků tím nejsou předpovězené. Výsledek je odhad, nikoliv budoucí faktura. Úplnost skutečných vstupů a použitá cenová metoda jsou v atributech. Ověřená předchozí faktura a dnešní odhad mají v dashboardu odlišné popisky.
 
 Platby, odečty a starší vyúčtování se uchovávají lokálně v nastavení Home Assistantu; diagnostika je rediguje. Soubory zákazníka se nesmějí publikovat v repozitáři ani release artefaktu.
 

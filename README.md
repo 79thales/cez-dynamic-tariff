@@ -583,3 +583,7 @@ Tento projekt je licencován pod GNU General Public License v3.0, pouze verze 3 
 Copyright (c) 2026 Jiří Dvořák (79thales).
 
 Dříve zveřejněné verze pod MIT zůstávají pod původní licencí. Změna platí pro toto a následující vydání.
+
+## Vyúčtování 1.2.0
+
+[Návod k predikci, měsíční kontrole a převzetí jednotlivých karet](docs/accounting-insights.md)

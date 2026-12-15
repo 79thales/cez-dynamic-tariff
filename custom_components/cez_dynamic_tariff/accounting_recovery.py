@@ -462,6 +462,7 @@ class AccountingRecovery:
             ):
                 self.result[key] = None
             meta["cost_forecast_series"] = []
+            meta["balance_scenarios"] = []
         if (
             self.result.get("accounting_status") == "complete"
             and self.result.get("forecast_gross_cost") is not None

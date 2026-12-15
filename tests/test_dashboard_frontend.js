@@ -329,3 +329,40 @@ test("old local cost rows receive the marked estimate without losing local conte
  assert.deepEqual(clone(context.reuseCurrentCezViews(generated,first)),first);
  assert.equal(local.views[0].cards[0].content.includes("known_period_cost"),false);
 });
+
+
+test("Výběr karet zachová místní obsah a při souběhu nic nezapíše", async () => {
+  const tpl = JSON.parse(fs.readFileSync("custom_components/cez_dynamic_tariff/dashboard_template.json","utf8"));
+  const old = clone(tpl);
+  old.views[0].sections[2].cards.pop();
+  old.views[1].sections[4].cards.pop();
+  old.views.push({path:"local",cards:[{type:"markdown",content:"Moje poznámka"}]});
+  const changes = context.cezCardUpdates(old,tpl);
+  assert.equal(changes.length,2);
+  let saved = clone(old);
+  const ws = async m => {
+    if (m.type === "lovelace/config/save") saved = clone(m.config);
+    return saved;
+  };
+  await context.cezApplyCards(ws,old,[changes[0]]);
+  assert.deepEqual(saved.views[2],old.views[2]);
+  assert.deepEqual(saved.views[3],old.views[3]);
+  assert.equal(context.cezCardUpdates(saved,tpl).length,1);
+  await assert.rejects(context.cezApplyCards(ws,old,changes),/overview_changed/);
+  const twice = context.reuseCurrentCezViews(tpl,context.reuseCurrentCezViews(tpl,old));
+  assert.equal(JSON.stringify(twice).split("custom:cez-accounting-insights").length,3);
+});
+
+test("Rezerva, částečná splátka, meziroční součet a bezpečný export", () => {
+  const ui=vm.createContext({HTMLElement:class{},window:{},customElements:{get:()=>false,define(){}}});
+  vm.runInContext(fs.readFileSync("custom_components/cez_dynamic_tariff/frontend/advances-card.js","utf8"),ui);
+  const a={advance_mode:"monthly",monthly_advances:[{amount:10,paid:true},{amount:20,paid_amount:5},{amount:10}]};
+  assert.equal(ui.cezSuggestedPayment(a,40,15,4),15);
+  assert.equal(ui.cezSuggestedPayment(a,null,15,4),null);
+  assert.equal(ui.cezSuggestedPayment({...a,forecast_stale:true},40,15,4),null);
+  const old={kwh:100,variable:200,fixed:50,full:true};
+  const current={kwh:120,variable:360,fixed:60,full:true};
+  assert.deepEqual(clone(ui.cezYearChange(current,old)),[40,120,10]);
+  assert.equal(ui.cezYearChange({...current,full:false},old),null);
+  assert.match(ui.cezExcel([["A&B",null]]),/A&amp;B.*<Cell\/>/);
+});

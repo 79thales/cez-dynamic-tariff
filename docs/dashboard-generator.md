@@ -161,3 +161,7 @@ chybějící údaj se na nulu nepřevádí. Při neúplném odhadu zůstane „�
 Stejný řádek používají hlavní přehled a detaily. Generátor při převzetí
 místní sestavy upraví jen označený blok výpočtu a řádek nákladů; ostatní
 obsah a podstránky zachová. Výpočet účetního senzoru se tím nemění.
+
+## Vyúčtování 1.2.0
+
+[Návod k predikci, měsíční kontrole a převzetí jednotlivých karet](accounting-insights.md)

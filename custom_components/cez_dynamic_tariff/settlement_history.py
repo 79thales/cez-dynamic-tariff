@@ -18,6 +18,7 @@ from homeassistant.components.recorder.statistics import (
 from .accounting import CostLedger
 from .accounting_archive import fingerprint
 from .accounting_documents import estimate_gaps, selected_ratio
+from .accounting_insights import closed_days, monthly_reports, price_sample
 from .accounting_recovery import AccountingRecovery
 from .const import DOMAIN
 from .edc_source import income_statistic_id
@@ -961,8 +962,8 @@ class SettlementHistory(AccountingRecovery):
                 )
                 if remaining is not None:
                     remaining += remaining_today
-        # Future prices are estimates: historical seasonal demand plus a mean
-        # of the known NT/VT forecast; no claimed knowledge of future HDO.
+        # Krátký výhled zůstává podmínkou predikce i záložní metodou.
+        # Při neúplném budoucím HDO cenu neodvozujeme jen z minulosti.
         price_key = "without_dynamic_kwh" if self.trial else "price_kwh"
         future_prices = [r for r in self.billing.timeline if r[price_key] is not None]
         duration = sum((r["end"] - r["start"]).total_seconds() for r in future_prices)
@@ -978,6 +979,41 @@ class SettlementHistory(AccountingRecovery):
             if duration and forecast_complete and self.contract_known
             else None
         )
+        def fee_at(day):
+            # Částka v Kč za místní den, ve shodě s křivkou skutečných nákladů.
+            if not include_fixed:
+                return 0.0
+            tariff = self._profile_at(day)
+            return tariff.monthly / monthrange(day.year, day.month)[1] if tariff else None
+
+        days = {} if settled else closed_days(
+            after, past_end, daily, hdo_reports, now.tzinfo, fee_at
+        )
+        reports = monthly_reports(
+            days, daily, period_revenue_rows,
+            [] if self.trial else raw["hourly"].get(raw.get("savings_id", ""), []),
+            now.tzinfo,
+        )
+        short_price = mean_price
+        sample = None
+        # Staré ceny se nesmějí přenést přes změnu smlouvy či ceníku.
+        # V režimu na zkoušku ani pro cizí nákladovou statistiku nepoužíváme
+        # historickou směs pásem. Budoucí revize rovněž vylučuje tento model.
+        if (mean_price is not None and current_day_in_period and not settled
+                and not self.trial and not self.values["historical_cost_entity"]
+                and self.values["current_price_start"] and self.values["dynamic_start"]
+                and self.billing.values["dynamic_pricing"]):
+            from .band_pricing import instant
+
+            limits = [date.fromisoformat(self.values[k])
+                      for k in ("current_price_start", "dynamic_start")]
+            for event in self.billing.strategy.options.get("pricing_events", []):
+                activation = instant(event["starts_at"]).astimezone(now.tzinfo)
+                if activation.date() <= end:
+                    limits.append(activation.date() + timedelta(days=int(activation.time() != time.min)))
+            sample = price_sample(days, daily, now.date(), max(limits))
+            if sample:
+                mean_price = sample["price"]
         # Náhradní ocenění je samostatná orientační větev. Nikdy neopravuje
         # period_complete, actual_cost ani ověřený archiv. Základ obsahuje jen
         # spotřebu po kontrolním odečtu, takže odečet nepřičítáme podruhé.
@@ -1263,7 +1299,17 @@ class SettlementHistory(AccountingRecovery):
                          g["start"].astimezone(now.tzinfo).date()) is None else "historical_hdo_missing"}
                     for g in gaps
                 ],
-                "forecast_method": "seasonal_daily_demand_with_current_two_day_mean_price",
+                "forecast_method": "seasonal_demand_weighted_28d" if sample
+                else "seasonal_daily_demand_with_current_two_day_mean_price",
+                "monthly_reports": reports,
+                "price_sample": sample,
+                "short_price": short_price,
+                # Rozptyl scénářů mění pouze cenu zbývající energie.
+                # Znaménko salda je kladné pro přeplatek, záporné pro doplatek.
+                "balance_scenarios": sorted(
+                    paid_total - projected_net - remaining * (price - mean_price)
+                    for price in [*sample["weeks"], short_price]
+                ) if sample and projected_net is not None and not missing_advances else [],
                 "forecast_price_kwh": mean_price,
                 "cost_actual_series": actual_series,
                 "cost_forecast_series": forecast_series,
