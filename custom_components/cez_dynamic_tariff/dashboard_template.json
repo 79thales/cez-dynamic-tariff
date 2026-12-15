@@ -254,6 +254,19 @@
               "grid_options": {
                 "columns": "full"
               }
+            },
+            {
+              "type": "custom:cez-accounting-insights",
+              "mode": "summary",
+              "entity": "sensor.cez_dynamic_tariff_accounting_status",
+              "period_gross_cost": "sensor.cez_dynamic_tariff_period_gross_cost",
+              "advance_payments_paid": "sensor.cez_dynamic_tariff_advance_payments_paid",
+              "forecast_balance": "sensor.cez_dynamic_tariff_forecast_balance",
+              "forecast_net_cost": "sensor.cez_dynamic_tariff_forecast_net_cost",
+              "price_forecast": "sensor.cez_dynamic_tariff_price_forecast",
+              "daily_savings": "sensor.cez_dynamic_tariff_daily_savings",
+              "accounting_backfill_status": "sensor.cez_dynamic_tariff_accounting_backfill_status",
+              "valid_until": "__HDO_VALID_UNTIL__"
             }
           ]
         },
@@ -790,6 +803,19 @@
               "grid_options": {
                 "columns": "full"
               }
+            },
+            {
+              "type": "custom:cez-accounting-insights",
+              "mode": "reports",
+              "entity": "sensor.cez_dynamic_tariff_accounting_status",
+              "period_gross_cost": "sensor.cez_dynamic_tariff_period_gross_cost",
+              "advance_payments_paid": "sensor.cez_dynamic_tariff_advance_payments_paid",
+              "forecast_balance": "sensor.cez_dynamic_tariff_forecast_balance",
+              "forecast_net_cost": "sensor.cez_dynamic_tariff_forecast_net_cost",
+              "price_forecast": "sensor.cez_dynamic_tariff_price_forecast",
+              "daily_savings": "sensor.cez_dynamic_tariff_daily_savings",
+              "accounting_backfill_status": "sensor.cez_dynamic_tariff_accounting_backfill_status",
+              "valid_until": "__HDO_VALID_UNTIL__"
             }
           ]
         },

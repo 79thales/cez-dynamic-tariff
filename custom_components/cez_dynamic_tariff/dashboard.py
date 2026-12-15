@@ -65,8 +65,16 @@ def build_views(
     ):
         raw = raw.replace(f"__{token}__", hdo_sources.get(token) or fallback)
     # Rewrite links as well as view paths. All views stay inside /lovelace.
+    # Obě karty účetnictví používají stejný registr entit jako grafy.
+    # Odmítneme neúplný balíček dřív, než nabídneme uložení náhledu.
     raw = raw.replace(DEFAULT_VIEW_PATH, view_path)
     result = json.loads(raw)
+    for index, mode in enumerate(("summary", "reports")):
+        cards = [card for section in result["views"][index]["sections"]
+                 for card in section["cards"]
+                 if card["type"] == "custom:cez-accounting-insights"]
+        if len(cards) != 1 or cards[0].get("mode") != mode:
+            raise ValueError("invalid_accounting_view")
     result["views"][0]["title"] = title.strip()
     result["views"][0]["subview"] = False
     return {

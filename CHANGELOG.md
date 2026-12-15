@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 – 2026-12-15
+
+### Čeština
+
+- Predikce pro běžný dynamický tarif zohledňuje skutečný odběr za čtyři
+  úplné týdny. Při nedostatku dat zůstává krátký výhled.
+- Hlavní přehled ukazuje scénáře salda, upozornění a orientační návrh
+  záloh. V detailu přibyl měsíční kalendář, kontrola faktury, srovnání
+  jednotné nabídky a meziroční rozklad, export pro Excel a tisk do PDF.
+- Správce může přepočítat měsíc nebo načíst připravený soubor HDO.
+  V Generate dashboard lze převzít jen vybrané karty. Po instalaci
+  restartujte HA a otevřete náhled se stávající adresou pohledu.
+  Aktualizace sama nemění dashboard ani nastavení záloh.
+
 ## 1.1.7 – 2026-12-03
 
 ### Čeština

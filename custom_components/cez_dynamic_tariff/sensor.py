@@ -454,6 +454,10 @@ class CezDynamicTariffSensor(
             attributes = dict(
                 (data.billing or {}).get("settlement", {}).get("metadata", {})
             )
+            # Měsíční rozpis patří pouze k přehledu. Nekopírovat do historie
+            # všech číselných entit při každém přepočtu.
+            if key != "accounting_status":
+                attributes.pop("monthly_reports", None)
             if key not in (
                 "accounting_status",
                 "consumption_profile",

@@ -195,6 +195,49 @@ function cezUpdateAccountingDocuments(view, generated) {
   return view;
 }
 
+// Aktualizujeme pouze jednoznačně identifikované karty v příslušném
+// pohledu. Náhled drží původní konfiguraci pro kontrolu souběžné editace.
+function cezCardUpdates(current, generated) {
+  const changes = [];
+  for (const [index, template] of generated.views.entries()) {
+    const view = current.views.find(v => v.path === template.path);
+    if (!view?.sections || !template.sections) continue;
+    for (const [section, group] of template.sections.entries()) {
+      for (const card of group.cards || []) {
+        const match = other => other.type === card.type && (
+          card.type === "custom:cez-accounting-insights" ? other.mode === card.mode :
+          card.title && other.title === card.title);
+        const matches = [];
+        view.sections.forEach((s,i) => (s.cards || []).forEach((other,j) => {
+          if (match(other)) matches.push([i,j,other]);
+        }));
+        if (matches.length > 1) continue;
+        const [i,j,previous] = matches[0] || [section,null,null];
+        if (!previous && (card.type !== "custom:cez-accounting-insights" ||
+            !view.sections[i]?.cards || group.cards[0]?.heading !== view.sections[i].cards[0]?.heading)) continue;
+        if (cezSameConfig(previous,card)) continue;
+        changes.push({path:view.path,i,j,previous,card,index});
+      }
+    }
+  }
+  return changes;
+}
+
+async function cezApplyCards(ws, original, changes) {
+  // Zápis je jednorázový a až po kontrole celé konfigurace. Neúspěšné
+  // potvrzení nevyvolá slepý druhý zápis ani přepsání změny jiného správce.
+  if (!changes.length) return;
+  const config = JSON.parse(JSON.stringify(original));
+  for (const change of changes) {
+    const cards = config.views.find(v => v.path === change.path).sections[change.i].cards;
+    if (change.j === null) cards.push(change.card);
+    else cards[change.j] = change.card;
+  }
+  if (!cezSameConfig(original,await ws({type:"lovelace/config"}))) throw Error("overview_changed");
+  await ws({type:"lovelace/config/save",config});
+  if (!cezSameConfig(config,await ws({type:"lovelace/config"}))) throw Error("verify_failed");
+}
+
 function reuseCurrentCezViews(generated, current) {
   // Převzaté místní složení včetně všech detailů zachováme; opravíme pouze
   // čtení HDO a tooltipy účetních grafů. Nové instalace používají tutéž šablonu.
@@ -211,6 +254,15 @@ function reuseCurrentCezViews(generated, current) {
     cezUpdatePriceStrategy(cloned, fallback);
     cezUpdateAccountingDocuments(cloned, fallback);
     cezUpdateMeterGaps(cloned, fallback);
+    // Starším pohledům doplníme jen chybějící přehled. Přesunutou kartu
+    // nekopírujeme podruhé a existující nastavení uživatele zachováme.
+    for (const [i,section] of (fallback.sections || []).entries()) {
+      const card = section.cards?.find(c => c.type === "custom:cez-accounting-insights");
+      if (card && cloned.sections?.[i]?.cards && !cloned.sections.some(s =>
+          s.cards?.some(c=>c.type === card.type && c.mode === card.mode))) {
+        cloned.sections[i].cards.push(JSON.parse(JSON.stringify(card)));
+      }
+    }
     if (index === 1) cezAddAccountingRecovery(cloned, fallback);
     cloned.path = path + suffixes[index];
     cloned.subview = index > 0;
@@ -292,6 +344,7 @@ class CezDashboardGenerator extends HTMLElement {
       <button id="preview" disabled>${t("Generate dashboard · náhled","Generate dashboard · preview")}</button>
     </div><div class="card" id="result" hidden><h2>${t("Připravené pohledy","Prepared views")}</h2>
       <p>${t("Hlavní přehled · Detaily · Pomocný editor záloh. Existující pohledy se zachovají.","Main overview · Details · Auxiliary advances editor. Existing views are preserved.")}</p>
+      <div id="updates"></div>
       <p id="warning" hidden></p><p id="apex-warning" role="status" hidden></p>
       <label>${t("YAML tří pohledů (views)","YAML for three views")}<textarea id="yaml" readonly spellcheck="false"></textarea></label>
       <div class="actions"><button id="create">${t("Přidat do horní lišty","Add to the top tab bar")}</button><button id="copy">${t("Kopírovat YAML","Copy YAML")}</button><button id="download">${t("Stáhnout YAML","Download YAML")}</button></div>
@@ -328,8 +381,43 @@ class CezDashboardGenerator extends HTMLElement {
       this._get("preview").disabled = false;
     } catch { this._status(this._cs ? "Integrace ČEZ není dostupná." : "The ČEZ integration is unavailable."); }
   }
+  _offerUpdates(current, generated) {
+    const area = this._get("updates");
+    area.replaceChildren();
+    const changes = cezCardUpdates(current, generated);
+    if (!changes.length) return;
+    const boxes = changes.map(change => {
+      const row = document.createElement("details");
+      const title = document.createElement("summary");
+      title.textContent = change.path+" · "+(change.card.title || change.card.mode);
+      const diff = document.createElement("pre");
+      diff.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere";
+      diff.textContent = (this._cs?"Původní":"Before")+"\n"+JSON.stringify(change.previous,null,2)+
+        "\n"+(this._cs?"Nová":"After")+"\n"+JSON.stringify(change.card,null,2);
+      const choice = document.createElement("input"); choice.type = "checkbox"; choice.style.width = "auto";
+      const label = document.createElement("label");
+      label.append(choice,this._cs?"Převzít tuto kartu":"Use this card");
+      row.append(title,diff,label); area.append(row); return choice;
+    });
+    const button = document.createElement("button");
+    button.textContent = this._cs?"Uložit vybrané karty":"Save selected cards";
+    area.append(button);
+    button.onclick = async () => {
+      const selected = changes.filter((_,i)=>boxes[i].checked);
+      if (!selected.length || this._busy) return;
+      this._setBusy(true); button.disabled = true;
+      try {
+        await cezApplyCards(m=>this._hass.callWS(m),current,selected);
+        this._status(this._cs?"Vybrané karty byly uloženy a ověřeny.":"Saved and verified.");
+      } catch {
+        this._status(this._cs?"Uložení nebylo potvrzeno. Obnovte náhled a ověřte stav.":"Save not confirmed. Refresh the preview.");
+      } finally { this._setBusy(false); }
+    };
+  }
+
   async _generate() {
     if (this._busy || !this._entryId) return;
+    this._get("updates").replaceChildren();
     this._setBusy(true); this._preview = null; this._get("result").hidden = true;
     try {
       const result = await this._hass.callWS({type:"cez_dynamic_tariff/dashboard/preview",entry_id:this._entryId,
@@ -337,6 +425,7 @@ class CezDashboardGenerator extends HTMLElement {
         language:this._cs ? "cs" : "en"});
       try {
         const current = await this._hass.callWS({ type: "lovelace/config" });
+        this._offerUpdates(current, result.config);
         const config = reuseCurrentCezViews(result.config, current);
         if (config !== result.config) {
           result.config = config;
