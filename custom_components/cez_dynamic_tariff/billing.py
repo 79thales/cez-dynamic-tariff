@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 
+from homeassistant.components import persistent_notification
 from homeassistant.core import callback
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -23,6 +24,14 @@ from .pricing import (
     parse_hdo_schedule,
     price_timeline,
     tariff_at,
+)
+from .regulatory import (
+    PRAGUE,
+    active_row,
+    apply_rates,
+    load_periods,
+    offer_key,
+    offer_period,
 )
 from .schedule import DEFAULT_SCHEDULES
 
@@ -51,6 +60,9 @@ class ElectricityBilling:
         self.meter_gaps: list[tuple[datetime, datetime | None]] = []
         self.last_fixed = None
         self.last_pricing_refresh = None
+        self._regulatory_periods = ()
+        self._notice_sent = None
+        self._notice_day = None
         self.timeline = []
         self.minimum = None
         self.status = "initializing"
@@ -64,6 +76,8 @@ class ElectricityBilling:
         """Restore totals, subscribe to source events and flush on unload."""
         saved = await self.store.async_load()
         self.ledger = CostLedger(saved)
+        self._regulatory_periods = await self.hass.async_add_executor_job(load_periods)
+        self._notice_sent = (saved or {}).get("regulatory_notice")
         # Rozpracovaný interval se obnoví pouze se všemi časovými hranicemi.
         # Delší výpadek dál označí CostLedger jako neoceněnou energii (>15 min).
         pending = (saved or {}).get("pending_sample")
@@ -141,6 +155,7 @@ class ElectricityBilling:
         """Uloží cenu předchozího měření; reload nesmí zpětně změnit jeho cenu."""
         result = self.ledger.as_dict()
         result["meter_source"] = self.values["import_energy_entity"]
+        result["regulatory_notice"] = self._notice_sent
         result["meter_gaps"] = [
             [start.isoformat(), end.isoformat() if end else None]
             for start, end in self.meter_gaps
@@ -171,6 +186,58 @@ class ElectricityBilling:
         entity = self.values[key]
         return self.hass.states.get(entity) if entity else None
 
+    def _notify_regulatory(self, utc, settings):
+        """Jedna trvalá nabídka pro výměr a profil, se zapamatovaným odkladem.
+
+        Volá se na startu a nejvýše jednou za český den. Na změnu profilu
+        reaguje reload, který zachová již odeslané oznámení z úložiště.
+        """
+        today = utc.astimezone(PRAGUE).date()
+        if self._notice_day == today:
+            return
+        self._notice_day = today
+        first_year = min((int(row["valid_from"][:4]) for row in self._regulatory_periods),
+                         default=today.year)
+        if today.month != 12 and today.year < first_year:
+            return
+        target, period = offer_period(self._regulatory_periods, today)
+        options = self.strategy.options
+        profile = settings.get("fixed_profile") if settings["tariff_mode"] == "fixed_bands" else None
+        values = profile or settings
+        operator = "ČEZ" if profile else (
+            options.get("regulatory_notice_operator")
+            or settings.get("distribution_operator")
+            or options.get("distribution_operator", "")
+        )
+        key = offer_key(period, values, operator, target)
+        decision = options.get("regulatory_choices", {}).get(key, {})
+        row = active_row(options, settings, utc, fixed=profile)
+        approved = row and period and row["id"] == period["id"] and row["rates"]
+        notification_id = f"{DOMAIN}_regulated_{self.coordinator.entry.entry_id}"
+        action = decision.get("action")
+        if approved or action in ("apply", "apply_from_start", "restore", "keep") or (
+            action == "later" and today.isoformat() < decision["until"]
+        ):
+            persistent_notification.async_dismiss(self.hass, notification_id)
+            return
+        delivery = [key, decision.get("until")]
+        if delivery == self._notice_sent:
+            return
+        if period:
+            message = (
+                f"Regulované ceny s platností od {period['valid_from']} jsou připravené. "
+                "V nastavení integrace otevřete **Regulované ceny** a ověřte území, sazbu a jistič."
+            )
+        else:
+            message = (
+                f"Pro {target.year} chybí ověřený výměr. Dosavadní částky jsou provizorní. "
+                "V nastavení integrace zkontrolujte **Regulované ceny** nebo zadejte vlastní ceník."
+            )
+        persistent_notification.async_create(
+            self.hass, message, "ČEZ Dynamic Tariff · regulované ceny", notification_id,
+        )
+        self._notice_sent = delivery
+
     def calculate(self, now, modifier):
         """Return separate actual, baseline and simulated price series."""
         tz = self.coordinator._local_tz()
@@ -178,6 +245,7 @@ class ElectricityBilling:
         utc = now.astimezone(UTC)
         settings = self.strategy.settings(utc)
         dynamic = settings["dynamic_pricing"]
+        self._notify_regulatory(utc, settings)
         valid = self._state("hdo_valid_entity")
         live = self._state("hdo_entity")
         schedule = self._state("hdo_schedule_entity")
@@ -234,7 +302,9 @@ class ElectricityBilling:
         quote = self.strategy.quote(utc, live_tariff, modifier, dynamic)
         current, baseline, simulated = (quote[k] for k in (
             "price_kwh", "without_dynamic_kwh", "with_dynamic_kwh"))
-        if quote["strategy_status"] != "ok":
+        if quote["strategy_status"] != "ok" and (
+            quote["strategy_status"] != "trial_weight_missing" or dynamic
+        ):
             self.status = quote["strategy_status"]
         if self._cancel_boundary:
             self._cancel_boundary()
@@ -314,6 +384,7 @@ class ElectricityBilling:
             display_rates.update(active_profile["rates"])
             for key in ("distribution_rate", "breaker_amperes", "breaker_phases", "annual_import_kwh"):
                 display_rates[key] = active_profile.get(key, display_rates[key])
+            display_rates = apply_rates(self.strategy.options, display_rates, utc, fixed=active_profile)
         result = {
             "total_price": current,
             "price_without_dynamic": baseline,
@@ -385,9 +456,9 @@ class ElectricityBilling:
                 "daily_variable_cost": today.get("actual_cost", 0),
                 "daily_standing_fee": daily_fixed,
                 "daily_cost_method": "measured_import_plus_full_calendar_day_fee",
-                "distribution_rate": self.values["distribution_rate"],
-                "breaker_amperes": self.values["breaker_amperes"],
-                "breaker_phases": self.values["breaker_phases"],
+                "distribution_rate": display_rates["distribution_rate"],
+                "breaker_amperes": display_rates["breaker_amperes"],
+                "breaker_phases": display_rates["breaker_phases"],
                 "vat_included": True,
                 "price_list": active_profile or {
                     key.removeprefix("price_list_"): self.coordinator._option(key, None)

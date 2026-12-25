@@ -39,7 +39,9 @@
           "general": "Tariff schedules and other settings",
           "dashboard": "Generate dashboard",
           "tariff_strategy": "Dynamic tariff pricing strategy",
-          "accounting_documents": "Bills and price lists"
+          "accounting_documents": "Bills and price lists",
+          "regulatory_prices": "Regulated prices",
+          "trial_prices": "Dynamic Tariff on Trial"
         }
       },
       "thresholds": {
@@ -452,6 +454,28 @@
         "data": {
           "recalculate": "Start recalculating available history"
         }
+      },
+      "regulatory_prices": {
+        "title": "Regulated prices",
+        "description": "Select the distribution area shown on your bill.",
+        "data": {
+          "operator": "Distribution area"
+        }
+      },
+      "regulatory_review": {
+        "title": "Compare regulated prices",
+        "description": "**Price decision effective {start}** · {profile} · VAT included\n\n{changes}\n\n[Distribution]({source}) · [Common fees]({common_source})\n\nApplying from the effective date may change estimates for the open period. Previously recorded monetary statistics and settled bills are retained.",
+        "data": {
+          "action": "Choose an action"
+        }
+      },
+      "trial_prices": {
+        "title": "Dynamic Tariff on Trial",
+        "description": "Choose a product for percentage mode. Rate {rate}. The off-peak weight is the remainder up to 100%. The 14% D57d suggestion is based on the supplier reply quoted in [issue #12](https://github.com/79thales/cez-dynamic-tariff/issues/12).",
+        "data": {
+          "percentage_product": "Product",
+          "trial_weight_vt": "Peak tariff weight (%)"
+        }
       }
     },
     "error": {
@@ -502,7 +526,9 @@
       "select_existing_document": "Select an existing record for this action.",
       "estimate_bill_invalid": "Choose an older bill with a verified non-zero NT/VT ratio.",
       "recalculation_unavailable": "Recalculation is unavailable. Enable accounting and ensure the integration is loaded.",
-      "historical_dynamic_price_list": "Historical NT/VT tables cannot store time bands. Import the dynamic price list using Upload price list and select its contractual activation in Tariff calculation."
+      "historical_dynamic_price_list": "Historical NT/VT tables cannot store time bands. Import the dynamic price list using Upload price list and select its contractual activation in Tariff calculation.",
+      "invalid_trial_weight": "Enter a peak tariff weight between 0 and 100%.",
+      "regulatory_preview_changed": "The price profile has changed. Check the new preview."
     },
     "abort": {
       "pricing_activation_pending": "A price activation is pending. Select an immediate pricing strategy before changing other pricing settings, then schedule the activation again.",
@@ -767,6 +793,21 @@
       "options": {
         "percentage": "Percentage of standard prices",
         "fixed_bands": "Fixed prices by time band"
+      }
+    },
+    "percentage_product": {
+      "options": {
+        "custom": "Custom percentage schedule",
+        "trial": "Dynamic Tariff on Trial"
+      }
+    },
+    "regulatory_action": {
+      "options": {
+        "apply": "Apply at the effective date, or now if it has passed",
+        "apply_from_start": "Use from the effective date for the open billing period",
+        "later": "Remind me in a week",
+        "keep": "Keep current prices",
+        "restore": "Restore custom rates and cancel the pending change"
       }
     }
   }

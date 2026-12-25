@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+### Čeština
+
+- V možnostech integrace otevřete **Regulované ceny**, vyberte distribuční
+  území a zkontrolujte sazbu a jistič. Náhled ukáže rozdíl mezi vašimi poplatky
+  a výměrem ERÚ pro rok 2027, včetně převodů D56d na D45d a C35d na C45d.
+  Potvrzené ceny se použijí od 1. ledna v českém časovém pásmu. Nabídku lze
+  odložit, ponechat vlastní nastavení nebo se k němu vrátit.
+- V možnostech **Dynamický tarif na zkoušku** vyberte smluvní produkt a ověřte
+  váhu VT. Integrace nejprve zprůměruje obchodní ceny VT a NT a potom použije
+  procento pásma. Pro D57d nabídne váhu 14 % VT a 86 % NT. (#12)
+- Po instalaci restartujte Home Assistant a otevřete konfiguraci integrace.
+
+[Regulované ceny a platnost výměrů](https://github.com/79thales/cez-dynamic-tariff/blob/v1.3.0/docs/regulatory-prices.md) · [Nastavení cen](https://github.com/79thales/cez-dynamic-tariff/blob/v1.3.0/docs/full-electricity-price.md)
+
 ## 1.2.1 – 2026-12-15
 
 ### Čeština

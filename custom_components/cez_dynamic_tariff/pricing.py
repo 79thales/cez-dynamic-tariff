@@ -18,6 +18,10 @@ PROFILE_DEFAULTS = {
     "dynamic_pricing": False,
     "include_standing_fees": True,
     "distribution_rate": "D57d",
+    "distribution_operator": "",
+    "percentage_product": "custom",
+    "trial_weight_vt": None,
+    "trial_weight_rate": "",
     "breaker_amperes": 25,
     "breaker_phases": 3,
     "trade_vt": 3.18,
@@ -50,6 +54,29 @@ def finite_number(value: Any) -> float | None:
     return number if isfinite(number) else None
 
 
+def trade_price(values, tariff, modifier, dynamic):
+    """Vrátí obchodní složku v Kč/kWh včetně DPH.
+
+    Standardní tarif vybere skutečné pásmo VT/NT. Zkušební produkt nejprve
+    váží obě obchodní ceny, pak použije procento. Váha NT je doplněk do 100 %.
+    Nepoužitelná váha při nerovných cenách znamená neoceněnou simulaci.
+    """
+    base = values[f"trade_{tariff.lower()}"]
+    if not dynamic:
+        return base
+    if values.get("percentage_product") == "trial":
+        vt, nt = values["trade_vt"], values["trade_nt"]
+        if vt == nt:
+            base = vt
+        else:
+            rate = values["distribution_rate"].strip().upper()
+            weight = finite_number(values.get("trial_weight_vt"))
+            if rate != values.get("trial_weight_rate", "").upper() or weight is None or not 0 <= weight <= 100:
+                return None
+            base = (vt * weight + nt * (100 - weight)) / 100
+    return base * (1 + modifier / 100)
+
+
 @dataclass(frozen=True)
 class PriceProfile:
     """All amounts already include VAT; never apply VAT a second time."""
@@ -60,9 +87,11 @@ class PriceProfile:
         """Only the trading component receives the dynamic modifier."""
         suffix = tariff.lower()
         v = self.values
+        trade = trade_price(v, tariff, modifier, dynamic)
+        if trade is None:
+            return None
         return (
-            v[f"trade_{suffix}"] * (1 + modifier / 100 if dynamic else 1)
-            + v[f"distribution_{suffix}"]
+            trade + v[f"distribution_{suffix}"]
             + v["electricity_tax"]
             + v["system_services"]
             + v["poze_kwh"]

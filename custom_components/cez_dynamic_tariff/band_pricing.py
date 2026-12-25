@@ -16,6 +16,9 @@ from calendar import monthrange
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
+from .pricing import trade_price
+from .regulatory import active_row, apply_rates, regulation_edges
+
 MODES = ("percentage", "fixed_bands")
 PRODUCT_NAMES = {
     "fixed_2_years": "Dynamický tarif na 2 roky",
@@ -172,9 +175,8 @@ def previous_archive_revision(options, start, end, identity=None):
     Přes hranici se cena počítá z měřené energie a časových revizí. Staré
     výsledky nikdy nepřebíráme pro jiný elektroměr nebo jiný zdroj HDO.
     """
-    for event in sorted(
-        options.get("pricing_events", []), key=lambda e: instant(e["starts_at"])
-    ):
+    events = [*options.get("pricing_events", ()), *options.get("regulatory_events", ())]
+    for event in sorted(events, key=lambda e: instant(e["starts_at"])):
         edge = instant(event["starts_at"])
         if start < edge < end:
             return None
@@ -214,14 +216,25 @@ class BandPricing:
         self.offday, self.schedules = offday, schedules
 
     def settings(self, when):
-        return settings_at(self.options, self.defaults, when)
+        """Složí smluvní revizi s účinnými regulovanými částkami."""
+        values = settings_at(self.options, self.defaults, when)
+        row = active_row(self.options, values, when)
+        if row and row["rates"]:
+            values = apply_rates(self.options, values, when)
+            values["pricing_revision"] += f"+{row['id']}:{row['starts_at']}"
+        return values
+
+    def change_times(self):
+        """Všechny hranice ceny, včetně dopředu schválených ročních sazeb."""
+        return [
+            *(instant(e["starts_at"]) for e in self.options.get("pricing_events", ())),
+            *regulation_edges(self.options),
+        ]
 
     def edges(self, start, end):
         """Přesné okamžiky aktivace pro dělení i uvnitř jedné minuty."""
         return [
-            instant(e["starts_at"])
-            for e in self.options.get("pricing_events", [])
-            if start < instant(e["starts_at"]) < end
+            edge for edge in self.change_times() if start < edge < end
         ]
 
     def quote(self, when, tariff, modifier, dynamic):
@@ -263,7 +276,7 @@ class BandPricing:
                     )
                     trade = window["price_kwh"]
                     level = levels[trade]
-                    rates = {**v, **profile["rates"]}
+                    rates = apply_rates(self.options, {**v, **profile["rates"]}, when, fixed=profile)
                 except (KeyError, ValueError, StopIteration, TypeError):
                     error = "fixed_profile_invalid"
             modifier = None
@@ -322,7 +335,9 @@ class BandPricing:
             else:
                 level = "very_expensive"
             if tariff:
-                trade = v[f"trade_{tariff.lower()}"] * (1 + modifier / 100)
+                trade = trade_price(v, tariff, modifier, True)
+                if trade is None:
+                    error = "trial_weight_missing"
 
         def total(values, business):
             if tariff is None or business is None:
@@ -368,7 +383,7 @@ class BandPricing:
                 p["trade_effective"], p["distribution_effective"]
             ):
                 return None
-            v = {**v, **p["rates"]}
+            v = apply_rates(self.options, {**v, **p["rates"]}, when, fixed=p)
         return sum(
             v[k]
             for k in (

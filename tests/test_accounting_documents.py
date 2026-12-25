@@ -134,6 +134,15 @@ class DocumentTests(unittest.TestCase):
             d.estimate_gaps(gaps, 0.75, lambda _: None, lambda _: 0, lambda _: False)
         )
 
+    def test_trial_without_weight_keeps_actual_standard_cost(self):
+        values = {**pricing.PROFILE_DEFAULTS, "percentage_product": "trial"}
+        profile = pricing.PriceProfile(values)
+        start = datetime(2026, 12, 31, 23, tzinfo=UTC)
+        gaps = [{"start": start, "end": start + timedelta(minutes=15), "kwh": 4}]
+        actual = d.estimate_gaps(gaps, 1, lambda _: profile, lambda _: -50, lambda _: False)
+        self.assertAlmostEqual(actual, 4 * profile.price("NT", 0, False))
+        self.assertIsNone(d.estimate_gaps(gaps, 1, lambda _: profile, lambda _: -50, lambda _: True))
+
     def test_local_date_and_repeated_hour_are_respected(self):
         tz = ZoneInfo("Europe/Prague")
         seen = []
