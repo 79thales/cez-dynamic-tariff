@@ -66,7 +66,10 @@ class PricingOptions:
                 vol.Optional("trial_weight_vt", description={"suggested_value": weight} if weight is not None else {}):
                     vol.Coerce(float),
             }),
-            description_placeholders={"rate": values["distribution_rate"]},
+            description_placeholders={
+                "rate": values["distribution_rate"],
+                "source": "https://github.com/79thales/cez-dynamic-tariff/issues/12",
+            },
             errors=errors,
         )
 

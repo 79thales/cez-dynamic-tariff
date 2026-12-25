@@ -471,7 +471,7 @@
       },
       "trial_prices": {
         "title": "Dynamický tarif na zkoušku",
-        "description": "Zvolte produkt pro procentní režim. Sazba {rate}. Váha NT je doplněk do 100 %. Nabídka 14 % VT u D57d vychází z odpovědi ČEZ citované v [issue #12](https://github.com/79thales/cez-dynamic-tariff/issues/12). U ostatních sazeb použijte váhy doložené dodavatelem.",
+        "description": "Zvolte produkt pro procentní režim. Sazba {rate}. Váha NT je doplněk do 100 %. Nabídka 14 % VT u D57d vychází z odpovědi ČEZ citované v [issue #12]({source}). U ostatních sazeb použijte váhy doložené dodavatelem.",
         "data": {
           "percentage_product": "Cenový režim",
           "trial_weight_vt": "Váha VT (%)"

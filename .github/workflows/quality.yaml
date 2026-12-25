@@ -103,17 +103,24 @@ jobs:
           "${{ matrix.holidays }}"
           "pypdf==6.19.0"
 
-      - name: Install frontend required by this Home Assistant version
+      - name: Install frontend and Bluetooth dependencies pinned by Home Assistant
+        # Testovací plugin nastavuje Bluetooth i v testech jiné integrace.
+        # Použijeme manifest testované verze HA, aby transitive pip update
+        # nezavedl knihovnu s API odlišným od očekávání testovacího pluginu.
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           import subprocess
           import sys
-          import homeassistant.components.frontend as frontend
+          import homeassistant
 
-          manifest = json.loads(Path(frontend.__file__).with_name("manifest.json").read_text())
-          subprocess.check_call([sys.executable, "-m", "pip", "install", *manifest["requirements"]])
+          components = Path(homeassistant.__file__).with_name("components")
+          requirements = []
+          for domain in ("frontend", "bluetooth"):
+              manifest = json.loads((components / domain / "manifest.json").read_text(encoding="utf-8"))
+              requirements.extend(manifest["requirements"])
+          subprocess.check_call([sys.executable, "-m", "pip", "install", *requirements])
           PY
 
       - name: Run real Home Assistant lifecycle tests
@@ -157,17 +164,24 @@ jobs:
           "${{ matrix.holidays }}"
           "pypdf==6.19.0"
 
-      - name: Install frontend required by this Home Assistant version
+      - name: Install frontend and Bluetooth dependencies pinned by Home Assistant
+        # Testovací plugin nastavuje Bluetooth i v testech jiné integrace.
+        # Použijeme manifest testované verze HA, aby transitive pip update
+        # nezavedl knihovnu s API odlišným od očekávání testovacího pluginu.
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           import subprocess
           import sys
-          import homeassistant.components.frontend as frontend
+          import homeassistant
 
-          manifest = json.loads(Path(frontend.__file__).with_name("manifest.json").read_text())
-          subprocess.check_call([sys.executable, "-m", "pip", "install", *manifest["requirements"]])
+          components = Path(homeassistant.__file__).with_name("components")
+          requirements = []
+          for domain in ("frontend", "bluetooth"):
+              manifest = json.loads((components / domain / "manifest.json").read_text(encoding="utf-8"))
+              requirements.extend(manifest["requirements"])
+          subprocess.check_call([sys.executable, "-m", "pip", "install", *requirements])
           PY
 
       - name: Run real Home Assistant lifecycle tests

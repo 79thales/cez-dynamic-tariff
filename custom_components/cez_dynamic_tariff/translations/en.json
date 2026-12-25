@@ -471,7 +471,7 @@
       },
       "trial_prices": {
         "title": "Dynamic Tariff on Trial",
-        "description": "Choose a product for percentage mode. Rate {rate}. The off-peak weight is the remainder up to 100%. The 14% D57d suggestion is based on the supplier reply quoted in [issue #12](https://github.com/79thales/cez-dynamic-tariff/issues/12).",
+        "description": "Choose a product for percentage mode. Rate {rate}. The off-peak weight is the remainder up to 100%. The 14% D57d suggestion is based on the supplier reply quoted in [issue #12]({source}).",
         "data": {
           "percentage_product": "Product",
           "trial_weight_vt": "Peak tariff weight (%)"
