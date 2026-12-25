@@ -376,16 +376,16 @@ class SettlementHistory(AccountingRecovery):
     def _profile_at(self, day):
         # Nové revize se zpětně vybírají podle času. Stálá platba za den
         # respektuje i aktivaci uprostřed dne, cena kWh má přesné hranice níže.
-        from .band_pricing import instant
-
-        events = self.billing.strategy.options.get("pricing_events", [])
-        if events and day >= min(instant(e["starts_at"]).astimezone(self.coordinator._local_tz()).date() for e in events):
+        if self._strategy_for_day(day):
             left = datetime.combine(day, time.min, tzinfo=self.coordinator._local_tz()).astimezone(UTC)
             right = datetime.combine(day + timedelta(days=1), time.min, tzinfo=self.coordinator._local_tz()).astimezone(UTC)
             fee = self.billing.strategy.daily_fee(left, right, False if self.trial else None)
             if fee is None:
                 return None
-            return PriceProfile({**self.billing.values, "_monthly_override": fee * monthrange(day.year, day.month)[1]})
+            return PriceProfile({
+                **self.billing.strategy.settings(left),
+                "_monthly_override": fee * monthrange(day.year, day.month)[1],
+            })
         calculator = getattr(self, "_calculation_coordinator", self.coordinator)
         current = self.values["current_price_start"] or calculator._option(
             "price_list_trade_effective", ""
@@ -404,6 +404,24 @@ class SettlementHistory(AccountingRecovery):
             ):
                 return PriceProfile({**self.billing.values, **row["rates"]})
         return None
+
+    def _strategy_for_day(self, day):
+        """Historický ceník před první revizí má svoji vlastní platnost."""
+        from .band_pricing import instant
+        from .regulatory import regulation_edges
+
+        strategy = self.billing.strategy
+        tz = self.coordinator._local_tz()
+        if any(instant(row["starts_at"]).astimezone(tz).date() <= day
+               for row in strategy.options.get("pricing_events", ())):
+            return True
+        # Samotný výměr dosvědčuje regulované poplatky. Pro ocenění starších
+        # dnů potřebujeme i datum platnosti zadané obchodní ceny.
+        calculator = getattr(self, "_calculation_coordinator", self.coordinator)
+        current = self.values["current_price_start"] or calculator._option("price_list_trade_effective", "")
+        return bool(current and date.fromisoformat(current) <= day and any(
+            edge.astimezone(tz).date() <= day for edge in regulation_edges(strategy.options)
+        ))
 
     def _timeline(self, day, schedules, now, *, intervals=None):
         left = datetime.combine(day, time.min, tzinfo=now.tzinfo)
@@ -435,9 +453,7 @@ class SettlementHistory(AccountingRecovery):
             return []
         if day == now.date() and self.billing.status != "ok":
             return []
-        strategy = self.billing.strategy if self.billing.strategy.options.get("pricing_events") and day >= min(
-            datetime.fromisoformat(e["starts_at"]).astimezone(now.tzinfo).date()
-            for e in self.billing.strategy.options["pricing_events"]) else None
+        strategy = self.billing.strategy if self._strategy_for_day(day) else None
         # Historická revize obsahuje vlastní volbu skutečné dynamické ceny.
         # Smluvní trial nebo období před jejím začátkem ji stále potlačí.
         selected = None if strategy and not self.trial and (
@@ -1003,12 +1019,10 @@ class SettlementHistory(AccountingRecovery):
                 and not self.trial and not self.values["historical_cost_entity"]
                 and self.values["current_price_start"] and self.values["dynamic_start"]
                 and self.billing.values["dynamic_pricing"]):
-            from .band_pricing import instant
-
             limits = [date.fromisoformat(self.values[k])
                       for k in ("current_price_start", "dynamic_start")]
-            for event in self.billing.strategy.options.get("pricing_events", []):
-                activation = instant(event["starts_at"]).astimezone(now.tzinfo)
+            for edge in self.billing.strategy.change_times():
+                activation = edge.astimezone(now.tzinfo)
                 if activation.date() <= end:
                     limits.append(activation.date() + timedelta(days=int(activation.time() != time.min)))
             sample = price_sample(days, daily, now.date(), max(limits))
@@ -1061,6 +1075,7 @@ class SettlementHistory(AccountingRecovery):
                             ).modifier_percent,
                             lambda day: self.billing.values["dynamic_pricing"] and not self.trial
                             and bool(dynamic_start) and day >= date.fromisoformat(dynamic_start),
+                            strategy_at=lambda day: self.billing.strategy if self._strategy_for_day(day) else None,
                         )
                         if estimated_cost is None:
                             blockers.append("historical_price_missing")

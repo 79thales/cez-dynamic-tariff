@@ -1,6 +1,7 @@
 """Skutečný HA: plánovaná aktivace, restart, semafor a návaznost měření."""
 
 import importlib.util
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -34,9 +35,9 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 
-async def setup_pricing(hass: HomeAssistant, freezer, *, fixed=True, planned=True):
+async def setup_pricing(hass: HomeAssistant, freezer, *, fixed=True, planned=True, at='2026-10-22T01:00:00Z'):
     """Měříme syntetický odběr jednoho NT, bez přístupu k živému HA či síti."""
-    freezer.move_to("2026-10-22T01:00:00Z")
+    freezer.move_to(at)
     await hass.config.async_set_time_zone("Europe/Prague")
     now = datetime.now(UTC)
     options = {
@@ -190,3 +191,85 @@ async def test_same_selected_mode_can_be_activated_immediately(hass, freezer):
         await hass.async_block_till_done()
         assert len(entry.options["pricing_events"]) == 1
         assert float(hass.states.get(f"sensor.{DOMAIN}_total_price").state) == 2.22394
+
+
+async def regulatory_review(hass, entry):
+    """Projde stejný formulář jako uživatel a zvolí distribuční území z faktury."""
+    flows = hass.config_entries.options
+    result = await flows.async_init(entry.entry_id)
+    result = await flows.async_configure(result["flow_id"], {"next_step_id": "regulatory_prices"})
+    return await flows.async_configure(result["flow_id"], {"operator": "ČEZ"})
+
+
+async def test_regulated_midnight_and_return_to_custom_rates(hass, freezer):
+    """Předem schválené změny zůstávají uložené a přepnou se v českém čase."""
+    entry = await setup_pricing(hass, freezer, fixed=False, at="2026-12-31T22:59:30Z")
+    result = await regulatory_review(hass, entry)
+    assert result["step_id"] == "regulatory_review"
+    assert "733.26" in result["description_placeholders"]["changes"]
+    record = await hass.config_entries.options.async_configure(result["flow_id"], {"action": "apply"})
+    assert record["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.billing.strategy.settings(datetime.now(UTC))["distribution_nt"] == 0.14097
+
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass, datetime.now(UTC))
+    await hass.async_block_till_done()
+    assert entry.runtime_data.billing.strategy.settings(datetime.now(UTC))["distribution_nt"] == 0.16615
+    assert hass.states.get(f"sensor.{DOMAIN}_total_price").attributes["rates"]["system_services"] == 0.14694
+    result = await regulatory_review(hass, entry)
+    assert "Návrat k vlastnímu ceníku obnoví" in result["description_placeholders"]["changes"]
+    await hass.config_entries.options.async_configure(result["flow_id"], {"action": "restore"})
+    await hass.async_block_till_done()
+    strategy = entry.runtime_data.billing.strategy
+    assert strategy.settings(datetime.now(UTC))["distribution_nt"] == 0.14097
+    assert strategy.settings(datetime.now(UTC) - timedelta(seconds=1))["distribution_nt"] == 0.16615
+
+
+async def test_regulated_postpone_conflict_and_late_review(hass, freezer):
+    """Při souběhu se znovu ukáže náhled. Odklad nemění účinné ceny."""
+    entry = await setup_pricing(hass, freezer, fixed=False, at="2027-01-03T08:00:00Z")
+    bill = json.dumps([{
+        "start": "2026-01-01", "end": "2026-12-31", "energy_kwh": 4000,
+        "vt_kwh": 1000, "nt_kwh": 3000, "cost": 22000,
+    }])
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "settled_bills": bill})
+    await hass.async_block_till_done()
+    result = await regulatory_review(hass, entry)
+    assert "+791.24 Kč" in result["description_placeholders"]["changes"]
+    other = await regulatory_review(hass, entry)
+    flows = hass.config_entries.options
+    await flows.async_configure(other["flow_id"], {"action": "later"})
+    await hass.async_block_till_done()
+    retry = await flows.async_configure(result["flow_id"], {"action": "apply_from_start"})
+    assert retry["errors"] == {"base": "regulatory_preview_changed"}
+    assert not entry.options.get("regulatory_events")
+    assert list(entry.options["regulatory_choices"].values()) == [{"action": "later", "until": "2027-01-10"}]
+    await flows.async_configure(retry["flow_id"], {"action": "keep"})
+    await hass.async_block_till_done()
+    assert not entry.options.get("regulatory_events")
+    result = await regulatory_review(hass, entry)
+    await flows.async_configure(result["flow_id"], {"action": "apply_from_start"})
+    await hass.async_block_till_done()
+    assert entry.options["regulatory_events"][0]["starts_at"] == "2026-12-31T23:00:00+00:00"
+    assert entry.options["settled_bills"] == bill
+
+
+async def test_trial_options_offer_d57d_weight_and_price(hass, freezer):
+    """Cena v senzoru a v časové ose vychází ze stejného obchodního výpočtu."""
+    entry = await setup_pricing(hass, freezer, fixed=False)
+    flows = hass.config_entries.options
+    result = await flows.async_init(entry.entry_id)
+    result = await flows.async_configure(result["flow_id"], {"next_step_id": "trial_prices"})
+    assert result["description_placeholders"]["rate"] == "D57d"
+    invalid = await flows.async_configure(
+        result["flow_id"], {"percentage_product": "trial", "trial_weight_vt": 101.0}
+    )
+    assert invalid["errors"] == {"trial_weight_vt": "invalid_trial_weight"}
+    await flows.async_configure(
+        result["flow_id"], {"percentage_product": "trial", "trial_weight_vt": 14.0}
+    )
+    await hass.async_block_till_done()
+    assert float(hass.states.get(f"sensor.{DOMAIN}_total_price").state) == 1.90804

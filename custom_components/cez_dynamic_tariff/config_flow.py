@@ -43,6 +43,7 @@ from .const import (
 from .edc_source import income_statistic_id, suggest_edc_income
 from .energy_preferences import async_income_in_energy
 from .pricing import PROFILE_DEFAULTS, finite_number
+from .pricing_options import PricingOptions
 from .schedule import DEFAULT_SCHEDULES, format_schedule, parse_schedule
 from .settlement import (
     SETTLEMENT_DEFAULTS,
@@ -307,7 +308,7 @@ class CezDynamicTariffConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return CezDynamicTariffOptionsFlow(config_entry)
 
 
-class CezDynamicTariffOptionsFlow(AccountingDocumentsFlow, config_entries.OptionsFlow):
+class CezDynamicTariffOptionsFlow(PricingOptions, AccountingDocumentsFlow, config_entries.OptionsFlow):
     """Handle integration options."""
 
     def __init__(self, config_entry) -> None:
@@ -328,6 +329,8 @@ class CezDynamicTariffOptionsFlow(AccountingDocumentsFlow, config_entries.Option
             step_id="init",
             menu_options=[
                 "tariff_strategy",
+                "trial_prices",
+                "regulatory_prices",
                 "monthly_advances",
                 "accounting",
                 "accounting_history",
@@ -707,6 +710,8 @@ class CezDynamicTariffOptionsFlow(AccountingDocumentsFlow, config_entries.Option
                     )
                     self._pending_options.update(
                         {
+                            # Parser ověřil distribuční území přímo v PDF.
+                            "distribution_operator": "ČEZ",
                             "price_list_source": source,
                             "price_list_sha256": imported.digest,
                             "price_list_trade_effective": imported.trade_effective,

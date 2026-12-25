@@ -137,13 +137,15 @@ def selected_ratio(bills, selected, before):
     return (nt / (nt + vt), bill) if nt + vt > 0 else (None, bill)
 
 
-def estimate_gaps(gaps, ratio, profile_at, modifier_at, dynamic):
+def estimate_gaps(gaps, ratio, profile_at, modifier_at, dynamic, *, strategy_at=None):
     """Oceň jen neoceněné kWh; výstup nesmí vstoupit do ověřeného archivu.
 
     Čas mezery je aware datetime, energie je neoceněný zbytek intervalu.
     Poměr NT/VT z faktury aproximuje neznámé HDO. Minutový průměr obchodní
     přirážky zachová místní pásma i změnu času. I částečně známá hodina
     dostane náhradní cenu pouze pro zbylé kWh. Chybějící ceník výsledek zablokuje.
+    Pro známou revizi použijeme stejnou cenovou strategii jako živé entity.
+    Hranici revize uvnitř minuty rozdělíme, i když jde jen o náhradní ocenění.
     """
     if ratio is None:
         return None
@@ -156,15 +158,25 @@ def estimate_gaps(gaps, ratio, profile_at, modifier_at, dynamic):
         if profile is None or right <= left:
             return None
         cost, seconds = 0.0, (right - left).total_seconds()
+        strategy = strategy_at(local_left.date()) if strategy_at else None
+        edges = sorted(strategy.edges(left, right), reverse=True) if strategy else []
         cursor = left
         while cursor < right:
-            finish = min(cursor + timedelta(minutes=1), right)
+            finish = min(cursor + timedelta(minutes=1), right, edges[-1] if edges else right)
             local = cursor.astimezone(tz)
-            modifier = modifier_at(local) if dynamic(local.date()) else 0
-            price = ratio * profile.price("NT", modifier, True) + (
-                1 - ratio
-            ) * profile.price("VT", modifier, True)
+            selected = dynamic(local.date())
+            modifier = modifier_at(local) if selected else 0
+            if strategy:
+                nt = strategy.quote(cursor, "NT", modifier, selected)["price_kwh"]
+                vt = strategy.quote(cursor, "VT", modifier, selected)["price_kwh"]
+            else:
+                nt, vt = (profile.price(mode, modifier, selected) for mode in ("NT", "VT"))
+            if nt is None or vt is None:
+                return None
+            price = ratio * nt + (1 - ratio) * vt
             cost += price * (finish - cursor).total_seconds() / seconds
             cursor = finish
+            if edges and cursor == edges[-1]:
+                edges.pop()
         total += number(gap["kwh"]) * cost
     return total

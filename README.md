@@ -11,34 +11,15 @@
   <img src="https://raw.githubusercontent.com/79thales/cez-dynamic-tariff/master_HA/custom_components/cez_dynamic_tariff/brand/logo.png" alt="ČEZ Dynamic Tariff" width="180">
 </p>
 
-## Nově ve verzi 1.1.0
+ČEZ Dynamic Tariff & Accounting ukazuje cenu elektřiny podle časového pásma a HDO,
+náklady, zálohy a očekávaný výsledek vyúčtování v Home Assistantu. Podporuje
+Dynamický tarif na zkoušku, vlastní procentní rozvrhy i ceníky s pevnými cenami pásem.
 
-Nadřazený výběr umožňuje zachovat původní procenta, nebo používat pevné ceny
-časových pásem z PDF nového Dynamického tarifu ČEZ. Profily jsou oddělené;
-import sám nezmění aktivní režim. Semafory, původní procentní entity a historie
-zůstávají zachované. Postup a omezení: [dva cenové režimy](docs/dynamic-pricing-1.1.md).
-
-## O integraci
-
-**Nové volitelné rozšíření:** [Celková cena, ČEZ HDO a úspory](docs/full-electricity-price.md)
-popisuje připravený profil D57d / 3×25 A, přepínání variant s Dynamickým tarifem
-a bez něj, výpočet nákladů a nový samostatný [přehled](examples/full_price_dashboard.yaml).
-Od 1.0.1 lze v nastavení načíst PDF ceníku ČEZ z počítače nebo přímého HTTPS
-odkazu na `www.cez.cz`, zkontrolovat rozpoznané částky a aktualizovat nový cenový
-profil. Podmínky podporovaných ceníků a postup jsou ve stejné dokumentaci.
-Původní entity i entity cizí integrace ČEZ HDO zůstávají zachované.
-
-Nezávislá integrace pro Home Assistant pro sledování Dynamického tarifu ČEZ, ceny elektřiny, nákladů a vyúčtování. Podporuje původní procentní pásma i přímé pásmové ceny nových ceníků ČEZ. Ceník lze nahrát z PDF nebo načíst z přímého odkazu na web ČEZ; automatické stahování burzovních cen ani změn smlouvy neprobíhá.
-
-[Aktuální vydání](https://github.com/79thales/cez-dynamic-tariff/releases/latest)
-
-Od v0.5.1 HACS používá instalační přílohu `cez_dynamic_tariff.zip`. Odznaky stažení počítají pouze tento balíček včetně aktualizací, nikoli uživatele. Horní ikona v HACS patří vybrané verzi; odznak celkových stažení sčítá balíčky všech vydání. Starší stažení, zdrojové archivy, výchozí větev ani ukázkové blueprinty se nezapočítávají. Integrace kvůli tomu neposílá telemetrii.
-
-Při ruční instalaci lze ZIP rozbalit přímo do `custom_components/cez_dynamic_tariff`; `manifest.json` musí být přímo v této složce. Starší vydání zůstávají instalovatelná původním způsobem.
-
-Další návody: [vytvoření přehledu](docs/dashboard-generator.md),
-[nastavení účetnictví](docs/accounting.md) a
-[správa faktur, ceníků a náhradního ocenění](docs/accounting-administration.md).
+[Co se změnilo v posledním vydání](https://github.com/79thales/cez-dynamic-tariff/releases/latest)
+· [Nastavení cen](docs/full-electricity-price.md)
+· [Regulované ceny](docs/regulatory-prices.md)
+· [Vytvoření přehledu](docs/dashboard-generator.md)
+· [Vyúčtování](docs/accounting.md)
 
 ## Požadavky
 
@@ -68,6 +49,11 @@ Další návody: [vytvoření přehledu](docs/dashboard-generator.md),
 - umožňuje přidávat, odebírat a upravovat tarifní pásma včetně časů a procentních změn ceny
 
 ## Instalace do Home Assistantu
+
+Vydání obsahuje balíček `cez_dynamic_tariff.zip` použitelný v Marketplace nebo
+HACS. Odznaky stažení počítají stažení tohoto balíčku včetně aktualizací.
+Při ručním rozbalení musí být `manifest.json` přímo v
+`custom_components/cez_dynamic_tariff`. [Starší vydání](https://github.com/79thales/cez-dynamic-tariff/releases)
 
 ### Varianta 1: ruční instalace
 

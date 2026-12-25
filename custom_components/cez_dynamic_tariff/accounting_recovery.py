@@ -174,7 +174,12 @@ class AccountingRecovery:
                 "hdo_entity",
                 "hdo_valid_entity",
                 "hdo_schedule_entity",
+                # Území slouží k párování revizí. Bez potvrzeného výměru
+                # nemění částku a nesmí zneplatnit starý cenový archiv.
+                "distribution_operator",
             }
+            and not (k in {"percentage_product", "trial_weight_vt", "trial_weight_rate"}
+                     and self.billing.values.get("percentage_product") != "trial")
         }
         schedule_keys = (
             "summer_workday_schedule",
@@ -191,6 +196,8 @@ class AccountingRecovery:
                 "prices": price_values,
                 **({"strategy_history": self.billing.strategy.options["pricing_events"]}
                    if self.billing.strategy.options.get("pricing_events") else {}),
+                **({"regulatory_history": self.billing.strategy.options["regulatory_events"]}
+                   if self.billing.strategy.options.get("regulatory_events") else {}),
                 "history": {
                     k: self.values[k]
                     for k in (

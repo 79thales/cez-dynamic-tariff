@@ -3,8 +3,9 @@
 import copy
 import importlib.util
 import sys
+import types
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -13,9 +14,14 @@ from price_list_fixture import make_pdf
 ROOT = Path(__file__).parents[1] / "custom_components/cez_dynamic_tariff"
 
 
+package = types.ModuleType("_band_test")
+package.__path__ = [str(ROOT)]
+sys.modules[package.__name__] = package
+
+
 def load(name):
     spec = importlib.util.spec_from_file_location(
-        f"_band_test_{name}", ROOT / f"{name}.py"
+        f"_band_test.{name}", ROOT / f"{name}.py"
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -25,7 +31,7 @@ def load(name):
 
 b, p, pdf, accounting = (
     load("band_pricing"),
-    load("pricing"),
+    sys.modules["_band_test.pricing"],
     load("price_list"),
     load("accounting"),
 )
@@ -376,3 +382,107 @@ class BandPricingTests(unittest.TestCase):
         for saved in ("00:00,08:00", "00:00,08:00=99", "00:00=", "00:00=0,00:00=25"):
             engine = strategy({**self.options, "winter_workday_schedule": saved})
             self.assertEqual(engine.quote(when, "NT", 0, True)["modifier_percent"], 10)
+
+
+class RegulatoryRatesTests(unittest.TestCase):
+    """Kontrolní částky z výměru, účinnost po restartu a souběh se smlouvou."""
+
+    def setUp(self):
+        self.r = sys.modules["_band_test.regulatory"]
+        self.periods = self.r.load_periods()
+        self.period = self.periods[0]
+        self.local_year = date(2027, 1, 1)
+        self.midnight = self.r.midnight(self.local_year)
+        self.values = {**p.PROFILE_DEFAULTS, "distribution_operator": "ČEZ", "dynamic_pricing": True}
+        self.offer = self.r.build_offer(self.period, self.values, "ČEZ")
+
+    def test_exact_fees_and_other_distributor(self):
+        self.assertEqual(self.offer["rates"], {
+            "distribution_vt": 1.06645, "distribution_nt": 0.16615,
+            "system_services": 0.14694, "poze_kwh": 0.0,
+            "breaker_monthly": 733.26, "infrastructure_monthly": 18.0,
+        })
+        self.assertEqual(
+            self.r.build_offer(self.period, self.values, "EG.D")["rates"]["breaker_monthly"],
+            634.04,
+        )
+        self.assertEqual(self.r.build_offer(
+            self.period, {**self.values, "breaker_amperes": 32}, "ČEZ"
+        )["rates"]["breaker_monthly"], 937.75)
+        self.assertEqual(self.r.build_offer(
+            self.period, {**self.values, "breaker_amperes": 26, "breaker_phases": 1}, "ČEZ"
+        )["rates"]["breaker_monthly"], 1313.14)
+        self.assertIsNone(self.r.build_offer(self.period, self.values, "other"))
+        self.assertIsNone(self.r.build_offer(None, self.values, "ČEZ"))
+        self.assertIsNone(self.r.build_offer(
+            self.period, {**self.values, "breaker_amperes": None}, "ČEZ"
+        ))
+
+    def test_transitions_and_next_year(self):
+        for old, new in (("D56d", "D45d"), ("C35d", "C45d")):
+            options = {**self.values, "distribution_rate": old}
+            offer = self.r.build_offer(self.period, options, "ČEZ")
+            self.assertEqual(offer["rate"], new)
+            options["regulatory_events"] = [{**offer, "starts_at": self.midnight.isoformat()}]
+            self.assertEqual(strategy(options).settings(self.midnight)["distribution_rate"], new)
+            self.assertEqual(strategy(options).settings(self.midnight - timedelta(seconds=1))["distribution_rate"], old)
+        new_year = date(2028, 1, 1)
+        self.assertEqual(self.r.offer_period(self.periods, date(2027, 12, 1)), (new_year, None))
+        future = {**self.period, "id": "test-2028", "valid_from": "2028-01-01", "valid_through": "2028-12-31"}
+        self.assertEqual(self.r.offer_period([*self.periods, future], date(2027, 12, 1)), (new_year, future))
+
+    def test_timeline_reload_contract_and_restore(self):
+        boundary = self.midnight
+        before = boundary - timedelta(days=1)
+        rates = [{**self.offer, "starts_at": boundary.isoformat()}]
+        original = {**self.values, "regulatory_events": rates}
+        contract = b.record_change(
+            original, {**original, "trade_nt": 2.5}, p.PROFILE_DEFAULTS, before,
+            boundary + timedelta(days=1),
+        )
+        # Simulace restartu se stejnými uloženými options a samostatnými revizemi.
+        reloaded = strategy(copy.deepcopy(contract))
+        self.assertEqual(reloaded.settings(before)["distribution_nt"], 0.14097)
+        self.assertEqual(reloaded.settings(boundary)["distribution_nt"], 0.16615)
+        self.assertEqual(reloaded.settings(boundary)["trade_nt"], 3.05)
+        later = boundary + timedelta(days=2)
+        self.assertEqual(reloaded.settings(later)["trade_nt"], 2.5)
+        self.assertEqual(reloaded.settings(later)["distribution_nt"], 0.16615)
+        self.assertEqual(reloaded.edges(boundary - timedelta(seconds=1), later),
+                         [boundary + timedelta(days=1), boundary])
+        self.assertAlmostEqual(reloaded.monthly(boundary, False), 914.61)
+        restore = {**rates[0], "starts_at": later.isoformat(), "rates": {}}
+        restored = strategy({**contract, "regulatory_events": [*rates, restore]})
+        self.assertEqual(restored.settings(later)["distribution_nt"], 0.14097)
+        self.assertEqual(restored.settings(boundary)["distribution_nt"], 0.16615)
+
+    def test_trial_prices_and_fixed_product_are_distinct(self):
+        values = {**self.values, "percentage_product": "trial",
+                  "trial_weight_vt": 14.0, "trial_weight_rate": "D57D"}
+        calculator = strategy(values)
+        local = self.midnight + timedelta(hours=3)
+        for tariff in ("VT", "NT"):
+            quote = calculator.quote(local, tariff, -50, True)
+            self.assertAlmostEqual(quote["trade_price"], 1.5341)
+            self.assertAlmostEqual(
+                p.PriceProfile(values).price(tariff, -50, True), quote["with_dynamic_kwh"]
+            )
+            self.assertAlmostEqual(
+                p.PriceProfile(values).price(tariff, -50, False), quote["without_dynamic_kwh"]
+            )
+        invalid = strategy({**values, "distribution_rate": "D45d"})
+        self.assertIsNone(invalid.quote(local, "NT", -50, True)["with_dynamic_kwh"])
+        self.assertAlmostEqual(invalid.quote(local, "NT", -50, False)["price_kwh"],
+                               p.PriceProfile(values).price("NT", 0, False))
+        profile = {**fixed(), "distribution_rate": "D57d", "breaker_phases": 3, "breaker_amperes": 25}
+        fixed_values = {**values, "tariff_mode": "fixed_bands",
+                        "fixed_price_profiles": [profile], "fixed_profile_id": profile["id"]}
+        applied = strategy({**fixed_values, "regulatory_events": [
+            {**self.offer, "starts_at": self.midnight.isoformat()}
+        ]})
+        old = strategy(fixed_values).quote(local, "NT", 0, True)
+        new = applied.quote(local, "NT", 0, True)
+        self.assertEqual(new["trade_price"], old["trade_price"])
+        self.assertGreater(new["with_dynamic_kwh"], 0)
+        self.assertAlmostEqual(applied.monthly(local, True),
+                               profile["rates"]["supplier_monthly"] + 733.26 + 18.0)

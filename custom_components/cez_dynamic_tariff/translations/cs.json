@@ -39,7 +39,9 @@
           "general": "Tarifní rozvrhy a další nastavení",
           "dashboard": "Generate dashboard",
           "tariff_strategy": "Způsob výpočtu dynamického tarifu",
-          "accounting_documents": "Vyúčtování a ceníky"
+          "accounting_documents": "Vyúčtování a ceníky",
+          "regulatory_prices": "Regulované ceny",
+          "trial_prices": "Dynamický tarif na zkoušku"
         }
       },
       "thresholds": {
@@ -452,6 +454,28 @@
         "data": {
           "recalculate": "Spustit přepočet dostupné historie"
         }
+      },
+      "regulatory_prices": {
+        "title": "Regulované ceny",
+        "description": "Vyberte distribuční území uvedené na vyúčtování.",
+        "data": {
+          "operator": "Distribuční území"
+        }
+      },
+      "regulatory_review": {
+        "title": "Porovnání regulovaných cen",
+        "description": "**Účinnost výměru {start}** · {profile} · včetně DPH\n\n{changes}\n\n[Distribuce]({source}) · [Společné poplatky]({common_source})\n\nPotvrzení od účinnosti může změnit dopočty v otevřeném období. Dříve uložené peněžní statistiky a uzavřená vyúčtování zůstávají. Vlastní částky lze upravit v nastavení cen po volbě Návrat k vlastnímu ceníku.",
+        "data": {
+          "action": "Jak chcete pokračovat"
+        }
+      },
+      "trial_prices": {
+        "title": "Dynamický tarif na zkoušku",
+        "description": "Zvolte produkt pro procentní režim. Sazba {rate}. Váha NT je doplněk do 100 %. Nabídka 14 % VT u D57d vychází z odpovědi ČEZ citované v [issue #12]({source}). U ostatních sazeb použijte váhy doložené dodavatelem.",
+        "data": {
+          "percentage_product": "Cenový režim",
+          "trial_weight_vt": "Váha VT (%)"
+        }
       }
     },
     "error": {
@@ -502,7 +526,9 @@
       "select_existing_document": "Pro tuto akci vyberte existující záznam.",
       "estimate_bill_invalid": "Zvolte starší vyúčtování s doloženým nenulovým poměrem NT/VT.",
       "recalculation_unavailable": "Přepočet nelze spustit. Ověřte, že je účetnictví zapnuté a integrace načtená.",
-      "historical_dynamic_price_list": "Historická tabulka NT/VT nepodporuje časová pásma. Dynamický ceník nahrajte přes Nahrát ceník a zvolte jeho smluvní účinnost ve Způsobu výpočtu."
+      "historical_dynamic_price_list": "Historická tabulka NT/VT nepodporuje časová pásma. Dynamický ceník nahrajte přes Nahrát ceník a zvolte jeho smluvní účinnost ve Způsobu výpočtu.",
+      "invalid_trial_weight": "Zadejte váhu VT od 0 do 100 %.",
+      "regulatory_preview_changed": "Cenový profil se změnil. Zkontrolujte nový náhled."
     },
     "abort": {
       "pricing_activation_pending": "Je naplánovaná aktivace ceníku. Před jinou změnou cenového nastavení zvolte okamžitý režim ve Způsobu výpočtu dynamického tarifu; potom plán nastavte znovu.",
@@ -767,6 +793,21 @@
       "options": {
         "percentage": "Procenta ze standardního ceníku",
         "fixed_bands": "Pevné ceny podle časových pásem"
+      }
+    },
+    "percentage_product": {
+      "options": {
+        "custom": "Vlastní procentní rozvrh",
+        "trial": "Dynamický tarif na zkoušku"
+      }
+    },
+    "regulatory_action": {
+      "options": {
+        "apply": "Použít od data účinnosti, nebo hned po něm",
+        "apply_from_start": "Použít zpětně od účinnosti i v otevřeném období",
+        "later": "Připomenout za týden",
+        "keep": "Ponechat stávající ceny",
+        "restore": "Návrat k vlastnímu ceníku a zrušení čekající aktivace"
       }
     }
   }

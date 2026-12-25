@@ -97,8 +97,10 @@ def _load_config_flow_module():
         "edc_source",
         "energy_preferences",
         "pricing",
+        "regulatory",
         "settlement",
         "band_pricing",
+        "pricing_options",
         "config_flow",
     ):
         module_name = f"{package_name}.{module_basename}"
